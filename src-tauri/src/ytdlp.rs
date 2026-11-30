@@ -240,6 +240,10 @@ pub struct InspectedMedia {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ParsedLine {
+    Meta {
+        title: Option<String>,
+        uploader: Option<String>,
+    },
     Download {
         percent: f64,
         speed_bps: Option<f64>,
@@ -294,6 +298,14 @@ pub fn is_soundcloud_url(url: &str) -> bool {
     low.contains("soundcloud.com/")
         || low.contains("on.soundcloud.com/")
         || low.contains("snd.sc/")
+}
+
+pub fn is_audio_only_platform(url: &str) -> bool {
+    let low = url.trim().to_ascii_lowercase();
+    is_soundcloud_url(&low)
+        || low.contains(".bandcamp.com/")
+        || low.contains("mixcloud.com/")
+        || low.contains("audiomack.com/")
 }
 
 fn sanitize_template(template: &str, style: DownloadStyle) -> String {
@@ -392,6 +404,8 @@ pub fn build_download_args(
         "--progress-template".to_string(),
         "postprocess:YTSTUDIO_PP|%(progress.status)s|%(progress.postprocessor)s".to_string(),
         "--print".to_string(),
+        "before_dl:YTSTUDIO_META|%(title)s|%(uploader)s".to_string(),
+        "--print".to_string(),
         "after_move:YTSTUDIO_FILE|%(filepath)s".to_string(),
     ];
 
@@ -400,9 +414,9 @@ pub fn build_download_args(
 
     apply_common_runtime_args(&mut args, engine, &opts.cookies_source);
 
-    // SoundCloud is audio-only: automatically coerce VideoAudio/VideoOnly into AudioOnly
-    // so queuing a SoundCloud track never fails looking for a video stream.
-    let effective_style = if is_soundcloud_url(url) {
+    // Audio-only platforms (SoundCloud, Bandcamp, Mixcloud, Audiomack): automatically coerce
+    // VideoAudio/VideoOnly into AudioOnly so queuing a track never fails looking for video.
+    let effective_style = if is_audio_only_platform(url) {
         DownloadStyle::AudioOnly
     } else {
         opts.style
@@ -445,13 +459,21 @@ pub fn build_download_args(
                     args.push(selector);
                 }
                 CodecProfile::UniversalH264 => {
-                    let selector = format!(
-                        "bestvideo{h_filter}{fps_filter}[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo{h_filter}{fps_filter}[vcodec^=avc1]+bestaudio/bestvideo{h_filter}{fps_filter}+bestaudio/best{h_filter}{fps_filter}/best"
-                    );
-                    args.push("-f".to_string());
-                    args.push(selector);
-                    args.push("-S".to_string());
-                    args.push("vcodec:h264,acodec:m4a".to_string());
+                    if container == "webm" {
+                        let selector = format!(
+                            "bestvideo{h_filter}{fps_filter}+bestaudio/best{h_filter}{fps_filter}/best"
+                        );
+                        args.push("-f".to_string());
+                        args.push(selector);
+                    } else {
+                        let selector = format!(
+                            "bestvideo{h_filter}{fps_filter}[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo{h_filter}{fps_filter}[vcodec^=avc1]+bestaudio/bestvideo{h_filter}{fps_filter}+bestaudio/best{h_filter}{fps_filter}/best"
+                        );
+                        args.push("-f".to_string());
+                        args.push(selector);
+                        args.push("-S".to_string());
+                        args.push("vcodec:h264,acodec:m4a".to_string());
+                    }
                 }
                 CodecProfile::BestModern => {
                     let selector = format!(
@@ -540,7 +562,7 @@ pub fn build_download_args(
     match opts.subtitles_mode {
         SubtitlesMode::Off => {}
         SubtitlesMode::Embed => {
-            if opts.style != DownloadStyle::AudioOnly {
+            if effective_style != DownloadStyle::AudioOnly {
                 args.push("--write-subs".to_string());
                 args.push("--embed-subs".to_string());
                 args.push("--sub-langs".to_string());
@@ -671,6 +693,18 @@ pub fn parse_progress_line(line: &str) -> Option<ParsedLine> {
             status,
             postprocessor,
         });
+    } else if let Some(rest) = trimmed.strip_prefix("YTSTUDIO_META|") {
+        let mut parts = rest.splitn(2, '|');
+        let clean = |s: Option<&str>| {
+            s.map(str::trim)
+                .filter(|v| !v.is_empty() && !v.eq_ignore_ascii_case("na") && !v.eq_ignore_ascii_case("none"))
+                .map(str::to_string)
+        };
+        let title = clean(parts.next());
+        let uploader = clean(parts.next());
+        if title.is_some() || uploader.is_some() {
+            return Some(ParsedLine::Meta { title, uploader });
+        }
     } else if let Some(rest) = trimmed.strip_prefix("YTSTUDIO_FILE|") {
         let path = rest.trim();
         if !path.is_empty() && !path.eq_ignore_ascii_case("na") {
@@ -706,7 +740,7 @@ pub async fn inspect_url(
 ) -> Result<InspectedMedia, String> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
-        return Err("Please enter a YouTube URL to inspect.".to_string());
+        return Err("Please enter a media URL to inspect.".to_string());
     }
 
     let mut args = vec![
@@ -752,6 +786,14 @@ pub async fn inspect_url(
             .unwrap_or(false);
 
     if is_playlist {
+        let root_extractor = root
+            .get("extractor_key")
+            .or_else(|| root.get("extractor"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let is_yt_root = root_extractor.contains("youtube") || trimmed.contains("youtu");
+
         let mut entries = Vec::new();
         if let Some(arr) = root.get("entries").and_then(|v| v.as_array()) {
             for (i, item) in arr.iter().enumerate() {
@@ -768,7 +810,7 @@ pub async fn inspect_url(
                 let full_url = if raw_url.starts_with("http://") || raw_url.starts_with("https://")
                 {
                     raw_url.to_string()
-                } else if !eid.is_empty() {
+                } else if is_yt_root && !eid.is_empty() {
                     format!("https://www.youtube.com/watch?v={eid}")
                 } else {
                     continue;
@@ -776,7 +818,7 @@ pub async fn inspect_url(
                 let title = item
                     .get("title")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("Untitled Video")
+                    .unwrap_or("Untitled Media")
                     .to_string();
                 entries.push(PlaylistEntryInfo {
                     index: i + 1,
@@ -814,7 +856,7 @@ pub async fn inspect_url(
                 .get("uploader")
                 .or_else(|| item_channel_fallback(&root))
                 .and_then(|v| v.as_str())
-                .unwrap_or("YouTube")
+                .unwrap_or("Web Media")
                 .to_string(),
             duration: None,
             thumbnail: best_thumbnail(&root)
@@ -1029,13 +1071,13 @@ pub async fn inspect_url(
         title: root
             .get("title")
             .and_then(|v| v.as_str())
-            .unwrap_or("Untitled Video")
+            .unwrap_or("Untitled Media")
             .to_string(),
         uploader: root
             .get("uploader")
             .or_else(|| item_channel_fallback(&root))
             .and_then(|v| v.as_str())
-            .unwrap_or("YouTube")
+            .unwrap_or("Web Media")
             .to_string(),
         duration,
         thumbnail: best_thumbnail(&root),
@@ -1219,5 +1261,38 @@ mod tests {
                 "C:\\Users\\jon\\Downloads\\YT Studio\\My Video [1080p].mp4".to_string()
             ))
         );
+
+        let m = parse_progress_line("YTSTUDIO_META|Test Track|Test Artist");
+        assert_eq!(
+            m,
+            Some(ParsedLine::Meta {
+                title: Some("Test Track".to_string()),
+                uploader: Some("Test Artist".to_string()),
+            })
+        );
+    }
+
+    #[test]
+    fn coerces_bandcamp_to_audio_only_and_skips_embed_subs() {
+        let mut opts = DownloadOptions::default();
+        opts.style = DownloadStyle::VideoAudio;
+        opts.container = "mp4".to_string();
+        opts.subtitles_mode = SubtitlesMode::Embed;
+
+        let args = build_download_args("https://artist.bandcamp.com/track/demo", &opts, &mock_engine());
+        assert!(args.contains(&"-x".to_string()));
+        assert!(!args.contains(&"--embed-subs".to_string()));
+    }
+
+    #[test]
+    fn webm_container_does_not_force_h264_sort() {
+        let mut opts = DownloadOptions::default();
+        opts.style = DownloadStyle::VideoAudio;
+        opts.container = "webm".to_string();
+        opts.codec_profile = CodecProfile::UniversalH264;
+
+        let args = build_download_args("https://www.tiktok.com/@user/video/12345", &opts, &mock_engine());
+        assert!(!args.contains(&"-S".to_string()));
+        assert!(args.contains(&"webm".to_string()));
     }
 }

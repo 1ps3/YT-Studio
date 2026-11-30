@@ -69,23 +69,183 @@ export function formatEta(secs) {
   return formatDuration(secs);
 }
 
+export function detectPlatform(url) {
+  const s = String(url || "").trim();
+  if (!s) return null;
+  const low = s.toLowerCase();
+
+  if (/^spotify:(?:track|album|playlist):/i.test(s) || /(?:^|\/\/)open\.spotify\.com\//i.test(low)) {
+    const isCol = low.includes("/playlist/") || low.includes("/album/") || low.startsWith("spotify:album:") || low.startsWith("spotify:playlist:");
+    return {
+      id: "spotify",
+      label: "SPOTIFY",
+      badgeClass: "accent-ok",
+      audioOnly: true,
+      hint: isCol
+        ? "SPOTIFY COLLECTION · INSPECT TO PICK TRACKS OR QUICK ADD ALL"
+        : "SPOTIFY TRACK · MATCHES OFFICIAL AUDIO VIA YOUTUBE",
+    };
+  }
+  if (/(?:^|\/\/)(?:music|itunes)\.apple\.com\//i.test(low)) {
+    const isTrack = low.includes("/song/") || /[?&]i=\d+/i.test(low);
+    return {
+      id: "apple_music",
+      label: "APPLE MUSIC",
+      badgeClass: "accent-pink",
+      audioOnly: true,
+      hint: isTrack
+        ? "APPLE MUSIC TRACK · MATCHES OFFICIAL AUDIO VIA YOUTUBE"
+        : "APPLE MUSIC ALBUM · INSPECT TO PICK TRACKS OR QUICK ADD ALL",
+    };
+  }
+  if (/(?:^|\/\/)(?:m\.|on\.)?(?:soundcloud\.com|snd\.sc)\//i.test(low)) {
+    return {
+      id: "soundcloud",
+      label: "SOUNDCLOUD",
+      badgeClass: "accent-amber",
+      audioOnly: true,
+      hint: low.includes("/sets/")
+        ? "SOUNDCLOUD SET · CLICK INSPECT TO PICK TRACKS"
+        : "SOUNDCLOUD AUDIO · AUTO-SWITCHED TO AUDIO ONLY",
+    };
+  }
+  if (/(?:^|\/\/)[^/]+\.bandcamp\.com\//i.test(low)) {
+    return {
+      id: "bandcamp",
+      label: "BANDCAMP",
+      badgeClass: "accent-teal",
+      audioOnly: true,
+      hint: low.includes("/album/")
+        ? "BANDCAMP ALBUM · CLICK INSPECT TO PICK TRACKS"
+        : "BANDCAMP AUDIO · AUTO-SWITCHED TO AUDIO ONLY",
+    };
+  }
+  if (/(?:^|\/\/)(?:www\.)?(?:mixcloud\.com|audiomack\.com)\//i.test(low)) {
+    return {
+      id: "mixcloud",
+      label: low.includes("audiomack") ? "AUDIOMACK" : "MIXCLOUD",
+      badgeClass: "accent-teal",
+      audioOnly: true,
+      hint: "AUDIO PLATFORM · AUTO-SWITCHED TO AUDIO ONLY",
+    };
+  }
+  if (/(?:^|\/\/)(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i.test(low)) {
+    return {
+      id: "youtube",
+      label: low.includes("music.youtube.com") ? "YT MUSIC" : "YOUTUBE",
+      badgeClass: "accent-pink",
+      audioOnly: false,
+      hint: low.includes("list=")
+        ? "YOUTUBE PLAYLIST · CLICK INSPECT TO PICK ITEMS"
+        : "YOUTUBE · VIDEO, SHORTS, OR AUDIO",
+    };
+  }
+  if (/(?:^|\/\/)(?:www\.|m\.|vm\.|vt\.)?tiktok\.com\//i.test(low)) {
+    return {
+      id: "tiktok",
+      label: "TIKTOK",
+      badgeClass: "accent-purple",
+      audioOnly: false,
+      hint: "TIKTOK VIDEO · WATERMARK-FREE CAPTURE VIA YT-DLP",
+    };
+  }
+  if (/(?:^|\/\/)(?:www\.|m\.)?(?:instagram\.com|instagr\.am)\//i.test(low)) {
+    return {
+      id: "instagram",
+      label: "INSTAGRAM",
+      badgeClass: "accent-pink",
+      audioOnly: false,
+      hint: "INSTAGRAM REEL / POST · USE BROWSER COOKIES FOR STORIES OR PRIVATE",
+    };
+  }
+  if (/(?:^|\/\/)(?:www\.|m\.|mobile\.)?(?:x\.com|twitter\.com)\//i.test(low)) {
+    return {
+      id: "x",
+      label: "X / TWITTER",
+      badgeClass: "",
+      audioOnly: false,
+      hint: "X / TWITTER VIDEO OR CLIP DETECTED",
+    };
+  }
+  if (/(?:^|\/\/)(?:www\.|m\.|clips\.)?twitch\.tv\//i.test(low)) {
+    return {
+      id: "twitch",
+      label: "TWITCH",
+      badgeClass: "accent-purple",
+      audioOnly: false,
+      hint: "TWITCH CLIP / VOD DETECTED · USE TRIM FOR LONG VODS",
+    };
+  }
+  if (/(?:^|\/\/)(?:www\.|old\.|v\.)?(?:reddit\.com|redd\.it)\//i.test(low)) {
+    return {
+      id: "reddit",
+      label: "REDDIT",
+      badgeClass: "accent-amber",
+      audioOnly: false,
+      hint: "REDDIT VIDEO DETECTED · AUTO-MUXES AUDIO + VIDEO",
+    };
+  }
+  if (/(?:^|\/\/)(?:www\.|player\.)?vimeo\.com\//i.test(low)) {
+    return {
+      id: "vimeo",
+      label: "VIMEO",
+      badgeClass: "accent-teal",
+      audioOnly: false,
+      hint: "VIMEO VIDEO DETECTED",
+    };
+  }
+  if (/(?:^|\/\/)(?:www\.|m\.)?(?:bilibili\.com|b23\.tv)\//i.test(low)) {
+    return {
+      id: "bilibili",
+      label: "BILIBILI",
+      badgeClass: "accent-teal",
+      audioOnly: false,
+      hint: "BILIBILI VIDEO DETECTED",
+    };
+  }
+  if (/(?:^|\/\/)(?:www\.|m\.)?(?:facebook\.com|fb\.watch)\//i.test(low)) {
+    return {
+      id: "facebook",
+      label: "FACEBOOK",
+      badgeClass: "",
+      audioOnly: false,
+      hint: "FACEBOOK VIDEO / REEL DETECTED",
+    };
+  }
+  if (/^https?:\/\//i.test(low)) {
+    return {
+      id: "web",
+      label: "WEB MEDIA",
+      badgeClass: "",
+      audioOnly: false,
+      hint: "DIRECT WEB MEDIA URL · SUPPORTED BY YT-DLP (1,000+ SITES)",
+    };
+  }
+  return null;
+}
+
 export function isSoundCloudUrl(url) {
-  return /(?:^|\/\/)(?:m\.|on\.)?(?:soundcloud\.com|snd\.sc)\//i.test(String(url || "").trim());
+  return detectPlatform(url)?.id === "soundcloud";
 }
 
 export function isSpotifyUrl(url) {
-  const s = String(url || "").trim();
-  return /^spotify:(?:track|album|playlist):/i.test(s) || /(?:^|\/\/)open\.spotify\.com\//i.test(s);
+  return detectPlatform(url)?.id === "spotify";
+}
+
+export function isAppleMusicUrl(url) {
+  return detectPlatform(url)?.id === "apple_music";
 }
 
 export function isAudioPlatformUrl(url) {
-  return isSoundCloudUrl(url) || isSpotifyUrl(url);
+  return Boolean(detectPlatform(url)?.audioOnly);
 }
 
 export function extractUrls(text) {
   const out = [];
-  const raw = String(text || "").replace(/(?<!^)(https?:\/\/)/gi, "\n$1");
-  const matches = raw.match(/https?:\/\/[^\s"'<>(),\]]+/gi) || [];
+  const raw = String(text || "")
+    .replace(/(?<!^)(https?:\/\/)/gi, "\n$1")
+    .replace(/(?<!^)(spotify:(?:track|album|playlist):)/gi, "\n$1");
+  const matches = raw.match(/(?:https?:\/\/[^\s"'<>(),\]]+|spotify:(?:track|album|playlist):[a-zA-Z0-9]+)/gi) || [];
   for (const m of matches) {
     const clean = m.replace(/[.,;!?]+$/g, "");
     if (clean && !out.includes(clean)) {
@@ -276,7 +436,7 @@ class StudioStore {
     const urls = extractUrls(rawUrl);
     const target = urls[0] || String(rawUrl || "").trim();
     if (!target) {
-      this.setInspected(null, "Paste a YouTube video or playlist URL first.");
+      this.setInspected(null, "Paste a media URL first.");
       return null;
     }
     this.setInspecting(true);
@@ -356,7 +516,7 @@ class StudioStore {
     // Case 4: Raw single URL pasted without inspecting first
     const single = urls[0] || String(this.urlInput || "").trim();
     if (!single) {
-      throw new Error("Paste a YouTube URL first.");
+      throw new Error("Paste a media URL first.");
     }
     const items = [
       {

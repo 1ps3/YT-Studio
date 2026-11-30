@@ -226,6 +226,7 @@ export function createOutputDock(container, store, actions) {
   }
 
   store.on("options", syncDock);
+  store.on("trim-preview", syncDock);
   store.on("inspected", syncDock);
   store.on("url-input", syncDock);
   store.on("hydrated", syncDock);

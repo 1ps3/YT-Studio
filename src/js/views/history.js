@@ -1,6 +1,6 @@
 // History View: Searchable log of completed & failed downloads
 
-import { formatBytes } from "../store.js";
+import { formatBytes, detectPlatform } from "../store.js";
 
 function esc(s) {
   return String(s ?? "")
@@ -72,8 +72,9 @@ export function createHistoryView(container, store, actions) {
           : `
         <div class="history-list">
           ${filtered
-            .map(
-              (h, idx) => `
+            .map((h, idx) => {
+              const plat = detectPlatform(h.url);
+              return `
             <div class="job-card status-${esc(h.status)}">
               <div class="job-thumb">
                 ${
@@ -86,12 +87,13 @@ export function createHistoryView(container, store, actions) {
                 <div class="job-top">
                   <span class="job-title" title="${esc(h.title)}">${esc(h.title)}</span>
                   <div style="display:flex;align-items:center;gap:5px;flex-shrink:0">
+                    ${plat ? `<span class="tag-pill ${plat.badgeClass}">${esc(plat.label)}</span>` : ""}
                     <span class="tag-pill ${h.style === "audio_only" ? "accent-teal" : "accent-pink"}">${esc(h.qualityLabel)}</span>
                     <span class="tag-pill ${h.status === "completed" ? "accent-ok" : "accent-danger"}">${h.status === "completed" ? "DONE" : "FAILED"}</span>
                   </div>
                 </div>
                 <div class="job-telemetry">
-                  <span>${esc(h.uploader || "YouTube")} · ${fmtDate(h.completedAt)}</span>
+                  <span>${esc(h.uploader || plat?.label || "Web Media")} · ${fmtDate(h.completedAt)}</span>
                   <span>${h.fileSizeBytes ? formatBytes(h.fileSizeBytes) : ""}</span>
                 </div>
                 ${h.error ? `<div class="job-error-text">${esc(h.error)}</div>` : ""}
@@ -105,11 +107,13 @@ export function createHistoryView(container, store, actions) {
                     `
                     : ""
                 }
+                <button type="button" class="action-btn sm" data-hact="copy" data-url="${esc(h.url)}" title="Copy source URL">LINK</button>
                 <button type="button" class="action-btn sm" data-hact="requeue" data-hidx="${idx}" title="Queue again with same settings">RE-QUEUE</button>
+                <button type="button" class="action-btn sm" data-hact="delete" data-hid="${esc(h.id)}" title="Remove from History">✕</button>
               </div>
             </div>
-          `
-            )
+          `;
+            })
             .join("")}
         </div>
       `
@@ -143,6 +147,8 @@ export function createHistoryView(container, store, actions) {
         const act = btn.dataset.hact;
         if (act === "open") actions.openFile(btn.dataset.path);
         else if (act === "reveal") actions.revealInFolder(btn.dataset.path);
+        else if (act === "copy") actions.copyText(btn.dataset.url);
+        else if (act === "delete") actions.removeHistoryItem(btn.dataset.hid);
         else if (act === "requeue") {
           const item = filtered[Number(btn.dataset.hidx)];
           if (!item) return;

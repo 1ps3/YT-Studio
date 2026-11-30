@@ -1,8 +1,52 @@
 // Capture View: URL / Batch Intake, Inspected Video & Playlist Preview,
 // Download Style & Quality Matrix, Exact Stream Picker, Clip Trimmer, and Extras
 
-import { formatBytes, formatDuration, extractUrls, isSoundCloudUrl, isSpotifyUrl } from "../store.js";
+import { formatBytes, formatDuration, extractUrls, detectPlatform } from "../store.js";
 import { renderClipSlider, formatTimestamp, parseTimestamp } from "../components/clip-slider.js";
+
+const QUICK_PRESETS = [
+  {
+    id: "4k_master",
+    label: "4K MASTER",
+    patch: { style: "video_audio", qualityPreset: "2160", container: "mkv", codecProfile: "best_modern", fpsCap: null },
+  },
+  {
+    id: "1080_mp4",
+    label: "1080P MP4",
+    patch: { style: "video_audio", qualityPreset: "1080", container: "mp4", codecProfile: "universal_h264", fpsCap: null },
+  },
+  {
+    id: "social_clip",
+    label: "SOCIAL / CLIPS",
+    patch: { style: "video_audio", qualityPreset: "best", container: "mp4", codecProfile: "universal_h264", fpsCap: null },
+  },
+  {
+    id: "mp3_320",
+    label: "MP3 320K",
+    patch: { style: "audio_only", container: "mp3", audioBitrate: "320K", codecProfile: "universal_h264" },
+  },
+  {
+    id: "flac_lossless",
+    label: "FLAC LOSSLESS",
+    patch: { style: "audio_only", container: "flac", audioBitrate: "0", codecProfile: "universal_h264" },
+  },
+];
+
+const SUPPORTED_PLATFORMS = [
+  "YouTube",
+  "Spotify",
+  "Apple Music",
+  "SoundCloud",
+  "Bandcamp",
+  "TikTok",
+  "Instagram",
+  "X / Twitter",
+  "Twitch",
+  "Reddit",
+  "Vimeo",
+  "Bilibili",
+  "+1,000 sites",
+];
 
 const VIDEO_QUALITIES = [
   { id: "best", label: "BEST", sub: "Max Source" },
@@ -78,11 +122,11 @@ export function createCaptureView(container, store, actions) {
     <div class="studio-card" id="capIntakeCard">
       <div class="card-head">
         <span class="card-title">MEDIA CAPTURE · SINGLE · PLAYLIST · BATCH</span>
-        <span class="micro-label" id="capUrlHint">PASTE ONE OR MULTIPLE YOUTUBE URLS</span>
+        <span class="micro-label" id="capUrlHint">YOUTUBE · SPOTIFY · APPLE MUSIC · SOUNDCLOUD · TIKTOK · INSTAGRAM · X · TWITCH · +1,000 SITES</span>
       </div>
       <div class="url-intake-row">
-        <textarea id="capUrlInput" class="studio-textarea" rows="1" placeholder="Paste YouTube, SoundCloud, or Spotify URL(s) — track, video, album, or playlist..."></textarea>
-        <button type="button" class="action-btn" id="btnCapPaste" title="Paste URL from Clipboard">PASTE</button>
+        <textarea id="capUrlInput" class="studio-textarea" rows="1" placeholder="Paste any URL — YouTube, Spotify, Apple Music, SoundCloud, Bandcamp, TikTok, Instagram, X, Twitch, Reddit..."></textarea>
+        <button type="button" class="action-btn" id="btnCapPaste" title="Paste URL from Clipboard (or press Ctrl+V anywhere)">PASTE</button>
         <button type="button" class="action-btn" id="btnCapInspect" title="Fetch Media Info &amp; Exact Streams">INSPECT</button>
         <button type="button" class="action-btn primary" id="btnCapQuickAdd" title="Add directly to Queue using Output Deck settings">QUICK ADD</button>
       </div>
@@ -115,22 +159,12 @@ export function createCaptureView(container, store, actions) {
     if (urls.length > 1) {
       urlHint.textContent = `${urls.length} URLS DETECTED · BATCH MODE`;
       btnQuickAdd.textContent = `QUEUE ${urls.length} URLS`;
-    } else if (isSpotifyUrl(urlInput.value)) {
-      urlHint.textContent =
-        urlInput.value.includes("/playlist/") || urlInput.value.includes("/album/")
-          ? "SPOTIFY COLLECTION DETECTED · INSPECT TO PICK TRACKS OR QUICK ADD ALL"
-          : "SPOTIFY TRACK DETECTED · MATCHES AUDIO VIA YOUTUBE";
-      btnQuickAdd.textContent = "QUICK ADD";
-    } else if (isSoundCloudUrl(urlInput.value)) {
-      urlHint.textContent = urlInput.value.includes("/sets/")
-        ? "SOUNDCLOUD SET DETECTED · CLICK INSPECT TO PICK TRACKS"
-        : "SOUNDCLOUD AUDIO DETECTED · AUTO-SWITCHED TO AUDIO ONLY";
-      btnQuickAdd.textContent = "QUICK ADD";
-    } else if (urlInput.value.includes("list=")) {
-      urlHint.textContent = "PLAYLIST LINK DETECTED · CLICK INSPECT TO PICK ITEMS";
+    } else if (urls.length === 1) {
+      const plat = detectPlatform(urls[0]);
+      urlHint.textContent = plat?.hint || "READY TO INSPECT OR QUICK ADD";
       btnQuickAdd.textContent = "QUICK ADD";
     } else {
-      urlHint.textContent = "YOUTUBE · SOUNDCLOUD · SPOTIFY · ONE URL PER LINE FOR BATCH";
+      urlHint.textContent = "PASTE ANY LINK OR ONE URL PER LINE FOR BATCH · CTRL+V ANYWHERE";
       btnQuickAdd.textContent = "QUICK ADD";
     }
   }
@@ -161,7 +195,9 @@ export function createCaptureView(container, store, actions) {
     syncTextareaHeight();
     renderInspectArea();
     const urls = extractUrls(urlInput.value);
-    if (urls.length === 1 && store.engineStatus?.ready) {
+    const plat = urls.length === 1 ? detectPlatform(urls[0]) : null;
+    const canInspectWithoutEngine = plat?.id === "spotify" || plat?.id === "apple_music";
+    if (urls.length === 1 && (store.engineStatus?.ready || canInspectWithoutEngine)) {
       runInspect();
     } else if (urls.length > 1) {
       actions.toast(`Batch ready: ${urls.length} URLs`);
@@ -171,7 +207,7 @@ export function createCaptureView(container, store, actions) {
   async function runInspect() {
     const val = urlInput.value.trim();
     if (!val) {
-      actions.toast("Paste a YouTube URL first", true);
+      actions.toast("Paste a media URL first", true);
       return;
     }
     store.setUrlInput(val);
@@ -181,7 +217,9 @@ export function createCaptureView(container, store, actions) {
       actions.toast(`${urls.length} URLs in batch — click QUEUE ${urls.length} URLS or DOWNLOAD NOW`);
       return;
     }
-    if (!store.engineStatus?.ready) {
+    const plat = detectPlatform(urls[0] || val);
+    const canInspectWithoutEngine = plat?.id === "spotify" || plat?.id === "apple_music";
+    if (!store.engineStatus?.ready && !canInspectWithoutEngine) {
       actions.toast("Install the yt-dlp engine first (top banner)", true);
       return;
     }
@@ -195,6 +233,11 @@ export function createCaptureView(container, store, actions) {
     try {
       const count = await store.enqueueCurrentSelection();
       actions.toast(`Added ${count} item${count === 1 ? "" : "s"} to download queue`);
+      urlInput.value = "";
+      store.setUrlInput("");
+      store.setInspected(null, null);
+      syncTextareaHeight();
+      renderInspectArea();
       store.setActiveTab("queue");
     } catch (err) {
       actions.toast(err.message || String(err), true);
@@ -252,8 +295,8 @@ export function createCaptureView(container, store, actions) {
       inspectArea.innerHTML = `
         <div class="media-preview-card">
           <div class="media-meta-col">
-            <div class="media-title">Fetching YouTube metadata &amp; available streams...</div>
-            <div class="media-sub">Querying yt-dlp for resolutions, codecs, chapters, and subtitles</div>
+            <div class="media-title">Fetching media metadata &amp; available streams...</div>
+            <div class="media-sub">Querying source for title, resolutions, codecs, chapters, and subtitles</div>
           </div>
         </div>
       `;
@@ -292,15 +335,17 @@ export function createCaptureView(container, store, actions) {
           </div>
           <div class="playlist-list">
             ${batchUrls
-              .map(
-                (u, i) => `
+              .map((u, i) => {
+                const plat = detectPlatform(u);
+                return `
               <div class="playlist-item checked" style="cursor:default">
                 <span class="playlist-idx">#${String(i + 1).padStart(2, "0")}</span>
+                ${plat ? `<span class="tag-pill ${plat.badgeClass}" style="flex-shrink:0">${plat.label}</span>` : ""}
                 <span class="playlist-title stream-mono" style="font-size:10.5px">${esc(u)}</span>
                 <button type="button" class="action-btn sm" style="padding:1px 6px;font-size:9px" data-rmbatch="${i}" title="Remove from batch">✕</button>
               </div>
-            `
-              )
+            `;
+              })
               .join("")}
           </div>
         </div>
@@ -338,7 +383,11 @@ export function createCaptureView(container, store, actions) {
 
     const m = store.inspected;
     if (!m) {
-      inspectArea.innerHTML = "";
+      inspectArea.innerHTML = `
+        <div class="supported-sites-strip">
+          ${SUPPORTED_PLATFORMS.map((p) => `<span class="site-chip">${esc(p)}</span>`).join("")}
+        </div>
+      `;
       return;
     }
 
@@ -441,10 +490,11 @@ export function createCaptureView(container, store, actions) {
       return;
     }
 
-    // Inspected single video
+    // Inspected single video / track
     const maxH = m.availableHeights?.[0];
     const hasHdr = (m.videoStreams || []).some((s) => s.isHdr);
     const has60 = (m.videoStreams || []).some((s) => (s.fps || 0) >= 50);
+    const plat = detectPlatform(m.url);
     inspectArea.innerHTML = `
       <div class="media-preview-card">
         <div class="media-thumb-wrap">
@@ -458,17 +508,16 @@ export function createCaptureView(container, store, actions) {
             ${m.viewCount ? `<span>· ${Number(m.viewCount).toLocaleString()} views</span>` : ""}
           </div>
           <div class="meta-badges">
-            ${isSpotifyUrl(m.url) ? `<span class="tag-pill accent-ok">SPOTIFY · YT AUDIO</span>` : ""}
-            ${isSoundCloudUrl(m.url) ? `<span class="tag-pill accent-amber">SOUNDCLOUD</span>` : ""}
+            ${plat ? `<span class="tag-pill ${plat.badgeClass}">${esc(plat.label)}${plat.id === "spotify" || plat.id === "apple_music" ? " · YT AUDIO" : ""}</span>` : ""}
             ${maxH ? `<span class="tag-pill accent-pink">MAX ${maxH}p</span>` : ""}
             ${has60 ? `<span class="tag-pill accent-teal">60 FPS</span>` : ""}
             ${hasHdr ? `<span class="tag-pill accent-amber">HDR</span>` : ""}
             ${m.chapters?.length ? `<span class="tag-pill">${m.chapters.length} CHAPTERS</span>` : ""}
             ${m.subtitleLangs?.length ? `<span class="tag-pill">${m.subtitleLangs.length} SUB LANGS</span>` : ""}
-            <span class="tag-pill">${(m.videoStreams?.length || 0)}V / ${(m.audioStreams?.length || 0)}A STREAMS</span>
+            ${(m.videoStreams?.length || m.audioStreams?.length) ? `<span class="tag-pill">${(m.videoStreams?.length || 0)}V / ${(m.audioStreams?.length || 0)}A STREAMS</span>` : ""}
           </div>
         </div>
-        <button type="button" class="action-btn sm" id="btnClearMedia" title="Clear Inspected Video">CLEAR</button>
+        <button type="button" class="action-btn sm" id="btnClearMedia" title="Clear Inspected Media">CLEAR</button>
       </div>
     `;
     inspectArea.querySelector("#btnClearMedia")?.addEventListener("click", () => {
@@ -651,9 +700,22 @@ export function createCaptureView(container, store, actions) {
     }
 
     styleCard.innerHTML = `
-      <div class="card-head">
+      <div class="card-head" style="flex-wrap:wrap;gap:8px">
         <span class="card-title">DOWNLOAD STYLE &amp; QUALITY</span>
-        ${modeTabs}
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <div class="quick-presets-bar">
+            ${QUICK_PRESETS.map((p) => {
+              const isMatch =
+                o.style === p.patch.style &&
+                o.container === p.patch.container &&
+                (p.patch.style === "audio_only"
+                  ? o.audioBitrate === p.patch.audioBitrate
+                  : o.qualityPreset === p.patch.qualityPreset && o.codecProfile === p.patch.codecProfile);
+              return `<button type="button" class="mini-pill ${isMatch ? "active" : ""}" data-qpreset="${p.id}">${p.label}</button>`;
+            }).join("")}
+          </div>
+          ${modeTabs}
+        </div>
       </div>
 
       <div class="style-card-grid">
@@ -685,7 +747,16 @@ export function createCaptureView(container, store, actions) {
       ${bodyHtml}
     `;
 
-    // Wire style buttons
+    // Wire style buttons & quick presets
+    styleCard.querySelectorAll("[data-qpreset]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const preset = QUICK_PRESETS.find((p) => p.id === b.dataset.qpreset);
+        if (!preset) return;
+        qualityMode = "presets";
+        store.updateOptions(preset.patch);
+      });
+    });
+
     styleCard.querySelectorAll("[data-style]").forEach((b) => {
       b.addEventListener("click", () => {
         store.updateOptions({ style: b.dataset.style });
@@ -762,7 +833,7 @@ export function createCaptureView(container, store, actions) {
       <div class="card-head">
         <div style="display:flex;align-items:center;gap:10px">
           <span class="card-title">CLIP / TIME-RANGE TRIM</span>
-          ${o.trimEnabled ? `<span class="tag-pill accent-amber">${esc(o.trimStart || "00:00:00")} → ${esc(o.trimEnd || "END")}</span>` : ""}
+          ${o.trimEnabled ? `<span class="tag-pill accent-amber" id="trimRangeBadge">${esc(o.trimStart || "00:00:00")} → ${esc(o.trimEnd || "END")}</span>` : ""}
         </div>
         <button type="button" class="switch-toggle ${o.trimEnabled ? "on" : ""}" id="togTrim" title="Enable Clip Range Trim"></button>
       </div>
@@ -779,7 +850,7 @@ export function createCaptureView(container, store, actions) {
             <span class="micro-label">END</span>
             <input type="text" id="trimEndInput" class="studio-input clip-time-input" value="${esc(o.trimEnd || (dur ? formatTimestamp(dur) : ""))}" placeholder="00:01:00" />
           </div>
-          ${dur ? `<span class="tag-pill">LENGTH ${formatDuration(clipLen)}</span>` : ""}
+          ${dur ? `<span class="tag-pill" id="trimLenBadge">LENGTH ${formatDuration(clipLen)}</span>` : ""}
           <div class="ctrl-cluster" style="margin-left:auto">
             <span class="micro-label" title="Re-encodes cut points for exact frame accuracy (slower)">FRAME-ACCURATE</span>
             <button type="button" class="switch-toggle ${o.forceKeyframes ? "on" : ""}" id="togForceKf"></button>
@@ -819,11 +890,17 @@ export function createCaptureView(container, store, actions) {
           onChange: (ns, ne) => {
             const sStr = formatTimestamp(ns);
             const eStr = formatTimestamp(ne);
-            trimCard.querySelector("#trimStartInput").value = sStr;
-            trimCard.querySelector("#trimEndInput").value = eStr;
+            const sIn = trimCard.querySelector("#trimStartInput");
+            const eIn = trimCard.querySelector("#trimEndInput");
+            const rBadge = trimCard.querySelector("#trimRangeBadge");
+            const lBadge = trimCard.querySelector("#trimLenBadge");
+            if (sIn) sIn.value = sStr;
+            if (eIn) eIn.value = eStr;
+            if (rBadge) rBadge.textContent = `${sStr} → ${eStr}`;
+            if (lBadge) lBadge.textContent = `LENGTH ${formatDuration(Math.max(0, ne - ns))}`;
             store.options.trimStart = sStr;
             store.options.trimEnd = eStr;
-            store.emit("options", store.options);
+            store.emit("trim-preview", store.options);
           },
         });
       }
@@ -1020,9 +1097,15 @@ export function createCaptureView(container, store, actions) {
   return {
     setUrlAndInspect(url) {
       urlInput.value = url;
-      store.urlInput = url;
+      store.setUrlInput(url);
       syncTextareaHeight();
-      runInspect();
+      renderInspectArea();
+      const urls = extractUrls(url);
+      if (urls.length === 1) {
+        runInspect();
+      } else if (urls.length > 1) {
+        actions.toast(`Batch ready: ${urls.length} URLs`);
+      }
     },
     focusUrl() {
       urlInput.focus();

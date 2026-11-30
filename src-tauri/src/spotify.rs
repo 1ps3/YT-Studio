@@ -336,7 +336,10 @@ pub async fn resolve_spotify_download_target(
     }
 
     // If we already have a clean "Artist - Track" title (e.g. from Inspect / Playlist), skip extra fetch
-    if let Some(t) = existing_title.map(str::trim).filter(|s| !s.is_empty() && !s.starts_with("http")) {
+    if let Some(t) = existing_title
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with("http") && !s.starts_with("spotify:"))
+    {
         return Ok((format!("ytsearch1:{t} official audio"), None));
     }
 

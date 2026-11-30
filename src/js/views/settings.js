@@ -139,14 +139,14 @@ export function createSettingsView(container, store, actions) {
           <div class="set-row">
             <div class="set-row-copy">
               <div class="set-row-title">Studio Hotkeys</div>
-              <div class="set-row-desc">C Compact Mode · Ctrl+Enter Download · F11 Fullscreen</div>
+              <div class="set-row-desc">C Compact · Ctrl+V Smart Paste · Ctrl+Enter Queue · F11 Fullscreen</div>
             </div>
             <button type="button" class="switch-toggle ${hotkeysOn ? "on" : ""}" id="togHotkeys"></button>
           </div>
 
           <div class="set-row">
             <div class="set-row-copy">
-              <div class="set-row-title">YT Studio Updates · v${esc(store.appVersion || "0.1.6")}</div>
+              <div class="set-row-title">YT Studio Updates · v${esc(store.appVersion || "0.1.7")}</div>
               <div class="set-row-desc">${esc(store.updateInfo?.message || "Checks GitHub Releases (1ps3/YT-Studio)")}</div>
             </div>
             <div class="set-row-ctrl">

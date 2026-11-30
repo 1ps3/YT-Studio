@@ -2889,3 +2889,35 @@ body.tray-menu-body {
   color: var(--mac-accent-fg, #ffffff);
   border-color: var(--mac-accent, #007aff);
 }
+
+/* =========================
+   MULTI-PLATFORM STRIP & QUICK PRESETS
+   ========================= */
+.supported-sites-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.site-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  user-select: none;
+}
+
+.quick-presets-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}

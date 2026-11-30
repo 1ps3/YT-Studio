@@ -134,6 +134,10 @@ const actions = {
   async resumeAll() {
     store.setQueue(await invoke("resume_all_jobs"));
   },
+  async retryAllFailed() {
+    store.setQueue(await invoke("retry_all_failed_jobs"));
+    toast("Re-queued failed downloads");
+  },
   async removeJob(id) {
     store.setQueue(await invoke("remove_job", { id }));
   },
@@ -147,6 +151,18 @@ const actions = {
     await invoke("clear_history");
     store.setHistory([]);
     toast("History cleared");
+  },
+  async removeHistoryItem(id) {
+    const next = await invoke("remove_history_item", { id });
+    store.setHistory(next);
+  },
+  async copyText(text) {
+    try {
+      await navigator.clipboard.writeText(String(text || ""));
+      toast("Copied URL to clipboard");
+    } catch {
+      toast("Could not copy to clipboard", true);
+    }
   },
   async pickOutputFolder(initialDir) {
     return invoke("pick_output_folder", { initialDir: initialDir || null }).catch(() => null);
@@ -167,7 +183,7 @@ const actions = {
     invoke("resize_compact_window", { width }).catch(() => {});
   },
   async checkForUpdates(silent = false) {
-    const ver = store.appVersion || (await invoke("get_app_version").catch(() => "0.1.6"));
+    const ver = store.appVersion || (await invoke("get_app_version").catch(() => "0.1.7"));
     store.appVersion = ver;
     const res = await checkForGithubUpdate(ver, { isMac: isMacOS });
     store.updateInfo = res;
@@ -501,6 +517,20 @@ window.addEventListener("keydown", (e) => {
         store.setActiveTab("queue");
       })
       .catch((err) => toast(err.message || String(err), true));
+    return;
+  }
+  if (!inInput && (e.ctrlKey || e.metaKey) && (e.key === "v" || e.key === "V")) {
+    e.preventDefault();
+    actions.readClipboard().then((txt) => {
+      const urls = extractUrls(txt);
+      if (!urls.length) return;
+      if (isFullMode) {
+        store.setActiveTab("capture");
+        captureView.setUrlAndInspect(urls.join("\n"));
+      } else if (compactWidget.loadUrls) {
+        compactWidget.loadUrls(urls);
+      }
+    });
   }
 });
 
@@ -552,7 +582,7 @@ store.hydrate().then(async () => {
   isPinnedCompact = store.getUiPref("pinnedCompact", true) !== false;
   btnPin.classList.toggle("active", isPinnedFull);
   btnPinCompact.classList.toggle("active", isPinnedCompact);
-  store.appVersion = await invoke("get_app_version").catch(() => "0.1.6");
+  store.appVersion = await invoke("get_app_version").catch(() => "0.1.7");
   store.emit("update", store.updateInfo);
   syncMaximizeBtn();
   setTimeout(() => actions.checkForUpdates(true), 4000);

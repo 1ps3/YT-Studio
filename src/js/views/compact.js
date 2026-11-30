@@ -4,7 +4,7 @@
 
 import { openCustomMenu } from "../components/select.js";
 import { createSpeedWave } from "../components/speed-wave.js";
-import { formatSpeed, formatDuration, formatEta, extractUrls } from "../store.js";
+import { formatSpeed, formatDuration, formatEta, extractUrls, detectPlatform } from "../store.js";
 
 function esc(s) {
   return String(s ?? "")
@@ -57,7 +57,7 @@ export function createCompactWidget(container, store, actions) {
 
       <!-- URL Paste / Drop Box -->
       <div class="cmp-intake-row">
-        <input type="text" id="cmpUrlInput" class="studio-input cmp-url-input" placeholder="Paste YouTube, SoundCloud, or Spotify URL..." />
+        <input type="text" id="cmpUrlInput" class="studio-input cmp-url-input" placeholder="Paste YouTube, Spotify, Apple Music, TikTok, SoundCloud..." />
         <button type="button" class="action-btn sm" id="cmpBtnPaste" title="Paste from Clipboard">PASTE</button>
         <button type="button" class="action-btn sm" id="cmpBtnInspect" title="Inspect Track, Video, or Playlist">INSPECT</button>
         <button type="button" class="action-btn sm primary" id="cmpBtnDownload" title="Download with current style &amp; quality">DOWNLOAD</button>
@@ -120,11 +120,19 @@ export function createCompactWidget(container, store, actions) {
   async function runCompactInspect() {
     const val = urlInput.value.trim();
     if (!val) {
-      actions.toast("Paste a YouTube URL first", true);
+      actions.toast("Paste a media URL first", true);
       return;
     }
-    store.urlInput = val;
-    if (!store.engineStatus?.ready) {
+    store.setUrlInput(val);
+    const urls = extractUrls(val);
+    if (urls.length > 1) {
+      renderStage();
+      actions.toast(`Batch ready: ${urls.length} URLs — click DOWNLOAD`);
+      return;
+    }
+    const plat = detectPlatform(urls[0] || val);
+    const canInspectWithoutEngine = plat?.id === "spotify" || plat?.id === "apple_music";
+    if (!store.engineStatus?.ready && !canInspectWithoutEngine) {
       actions.toast("Install yt-dlp engine in Full Console first", true);
       return;
     }
@@ -140,7 +148,9 @@ export function createCompactWidget(container, store, actions) {
     urlInput.value = txt.trim();
     store.setUrlInput(urlInput.value);
     const urls = extractUrls(urlInput.value);
-    if (urls.length === 1 && store.engineStatus?.ready) {
+    const plat = urls.length === 1 ? detectPlatform(urls[0]) : null;
+    const canInspectWithoutEngine = plat?.id === "spotify" || plat?.id === "apple_music";
+    if (urls.length === 1 && (store.engineStatus?.ready || canInspectWithoutEngine)) {
       runCompactInspect();
     } else if (urls.length > 1) {
       actions.toast(`Batch ready: ${urls.length} URLs`);
@@ -161,6 +171,7 @@ export function createCompactWidget(container, store, actions) {
       actions.toast(`Queued ${n} download${n === 1 ? "" : "s"}`);
       urlInput.value = "";
       store.setUrlInput("");
+      store.setInspected(null, null);
       renderStage();
     } catch (err) {
       actions.toast(err.message || String(err), true);
@@ -254,12 +265,16 @@ export function createCompactWidget(container, store, actions) {
     const urls = extractUrls(raw);
     if (!urls.length) return;
     urlInput.value = urls[0];
-    store.urlInput = urls.join("\n");
-    if (urls.length === 1 && store.engineStatus?.ready) {
+    store.setUrlInput(urls.join("\n"));
+    const plat = urls.length === 1 ? detectPlatform(urls[0]) : null;
+    const canInspectWithoutEngine = plat?.id === "spotify" || plat?.id === "apple_music";
+    if (urls.length === 1 && (store.engineStatus?.ready || canInspectWithoutEngine)) {
       runCompactInspect();
     } else if (store.engineStatus?.ready) {
       await actions.enqueueUrls(urls, store.options);
       actions.toast(`Queued ${urls.length} dropped URLs`);
+      urlInput.value = "";
+      store.setUrlInput("");
     }
   });
 
@@ -334,7 +349,7 @@ export function createCompactWidget(container, store, actions) {
     if (store.inspecting) {
       stageEl.innerHTML = `
         <div class="cmp-info-box">
-          <div class="cmp-info-title">Inspecting YouTube URL...</div>
+          <div class="cmp-info-title">Inspecting media URL...</div>
           <div class="cmp-info-sub">Fetching title, available resolutions, codecs &amp; streams</div>
         </div>
       `;
@@ -379,6 +394,7 @@ export function createCompactWidget(container, store, actions) {
         const maxH = m.availableHeights?.[0];
         const has60 = (m.videoStreams || []).some((s) => (s.fps || 0) >= 50);
         const hasHdr = (m.videoStreams || []).some((s) => s.isHdr);
+        const plat = detectPlatform(m.url);
         stageEl.innerHTML = `
           <div class="cmp-inspect-card">
             <div class="cmp-thumb">
@@ -389,6 +405,7 @@ export function createCompactWidget(container, store, actions) {
               <div class="cmp-info-title" title="${esc(m.title)}">${esc(m.title)}</div>
               <div class="cmp-info-sub">${esc(m.uploader)}</div>
               <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:2px">
+                ${plat ? `<span class="tag-pill ${plat.badgeClass}">${esc(plat.label)}</span>` : ""}
                 ${maxH ? `<span class="tag-pill accent-pink">MAX ${maxH}p</span>` : ""}
                 ${has60 ? `<span class="tag-pill accent-teal">60FPS</span>` : ""}
                 ${hasHdr ? `<span class="tag-pill accent-amber">HDR</span>` : ""}
@@ -432,7 +449,26 @@ export function createCompactWidget(container, store, actions) {
       return;
     }
 
-    // 5. Idle hint
+    // 5. Batch ready hint or Idle hint
+    const batchUrls = extractUrls(store.urlInput);
+    if (batchUrls.length > 1) {
+      stageEl.innerHTML = `
+        <div class="cmp-info-box">
+          <div style="min-width:0;flex:1">
+            <div class="cmp-info-title">Batch Ready · ${batchUrls.length} URLs</div>
+            <div class="cmp-info-sub">Click DOWNLOAD to queue all ${batchUrls.length} items with current settings</div>
+          </div>
+          <button type="button" class="action-btn sm" id="cmpClearBatch">✕</button>
+        </div>
+      `;
+      stageEl.querySelector("#cmpClearBatch")?.addEventListener("click", () => {
+        urlInput.value = "";
+        store.setUrlInput("");
+        renderStage();
+      });
+      return;
+    }
+
     const queuedCount = store.queue.queuedCount || 0;
     stageEl.innerHTML = `
       <div class="cmp-info-box">
@@ -441,7 +477,7 @@ export function createCompactWidget(container, store, actions) {
           <div class="cmp-info-sub">${
             queuedCount > 0
               ? `${queuedCount} item${queuedCount === 1 ? "" : "s"} queued`
-              : "Paste or drop a YouTube link above · Inspect for preview &amp; quality"
+              : "Paste or drop any link (YouTube, Spotify, Apple Music, TikTok, SoundCloud...)"
           }</div>
         </div>
       </div>
@@ -480,5 +516,18 @@ export function createCompactWidget(container, store, actions) {
     syncScale: () => wave.draw(),
     updateThroughput,
     getPreferredWidth: () => preferredW,
+    loadUrls(urls) {
+      if (!urls?.length) return;
+      urlInput.value = urls.join("\n");
+      store.setUrlInput(urlInput.value);
+      const plat = urls.length === 1 ? detectPlatform(urls[0]) : null;
+      const canInspectWithoutEngine = plat?.id === "spotify" || plat?.id === "apple_music";
+      if (urls.length === 1 && (store.engineStatus?.ready || canInspectWithoutEngine)) {
+        runCompactInspect();
+      } else {
+        renderStage();
+        if (urls.length > 1) actions.toast(`Batch ready: ${urls.length} URLs`);
+      }
+    },
   };
 }

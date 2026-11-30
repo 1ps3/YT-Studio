@@ -1,3 +1,4 @@
+mod apple_music;
 mod engine;
 mod queue;
 mod spotify;
@@ -287,19 +288,66 @@ fn extract_urls_from_text(text: &str) -> Vec<String> {
     let mut urls = Vec::new();
     let normalized = text
         .replace("https://", "\nhttps://")
-        .replace("http://", "\nhttp://");
+        .replace("http://", "\nhttp://")
+        .replace("spotify:", "\nspotify:");
     for token in normalized.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';')) {
         let cleaned = token
             .trim_matches(|c: char| matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']'))
             .trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | '!' | '?'));
-        if (cleaned.starts_with("http://") || cleaned.starts_with("https://"))
+        let is_valid = (cleaned.starts_with("http://") || cleaned.starts_with("https://"))
             && cleaned.len() > 10
-            && !urls.iter().any(|u| u == cleaned)
-        {
+            || spotify::is_spotify_url(cleaned);
+        if is_valid && !urls.iter().any(|u| u == cleaned) {
             urls.push(cleaned.to_string());
         }
     }
     urls
+}
+
+async fn expand_collection_items(items: Vec<EnqueueRequest>) -> Result<Vec<EnqueueRequest>, String> {
+    let mut expanded = Vec::with_capacity(items.len());
+    for item in items {
+        if let Some((kind, _)) = spotify::parse_spotify_url(&item.url) {
+            if kind == "album" || kind == "playlist" {
+                let media = spotify::inspect_spotify_url(&item.url).await?;
+                for entry in media.entries {
+                    let mut opts = item.options.clone();
+                    opts.style = ytdlp::DownloadStyle::AudioOnly;
+                    opts.trim_enabled = false;
+                    expanded.push(EnqueueRequest {
+                        url: entry.url,
+                        title: Some(entry.title),
+                        uploader: entry.uploader.or_else(|| Some(media.uploader.clone())),
+                        thumbnail: entry.thumbnail.or_else(|| media.thumbnail.clone()),
+                        duration: entry.duration,
+                        options: opts,
+                    });
+                }
+                continue;
+            }
+        }
+        if let Some((kind, _, _)) = apple_music::parse_apple_music_url(&item.url) {
+            if kind == "album" {
+                let media = apple_music::inspect_apple_music_url(&item.url).await?;
+                for entry in media.entries {
+                    let mut opts = item.options.clone();
+                    opts.style = ytdlp::DownloadStyle::AudioOnly;
+                    opts.trim_enabled = false;
+                    expanded.push(EnqueueRequest {
+                        url: entry.url,
+                        title: Some(entry.title),
+                        uploader: entry.uploader.or_else(|| Some(media.uploader.clone())),
+                        thumbnail: entry.thumbnail.or_else(|| media.thumbnail.clone()),
+                        duration: entry.duration,
+                        options: opts,
+                    });
+                }
+                continue;
+            }
+        }
+        expanded.push(item);
+    }
+    Ok(expanded)
 }
 
 // =========================
@@ -333,6 +381,9 @@ async fn inspect_media(
     if spotify::is_spotify_url(&url) {
         return spotify::inspect_spotify_url(&url).await;
     }
+    if apple_music::is_apple_music_url(&url) {
+        return apple_music::inspect_apple_music_url(&url).await;
+    }
     let overrides = state.config.lock().await.engine_overrides.clone();
     let custom_dir = overrides
         .custom_bin_dir
@@ -350,29 +401,7 @@ async fn enqueue_downloads(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<QueueSnapshot, String> {
-    let mut expanded = Vec::with_capacity(items.len());
-    for item in items {
-        if let Some((kind, _)) = spotify::parse_spotify_url(&item.url) {
-            if kind == "album" || kind == "playlist" {
-                let media = spotify::inspect_spotify_url(&item.url).await?;
-                for entry in media.entries {
-                    let mut opts = item.options.clone();
-                    opts.style = ytdlp::DownloadStyle::AudioOnly;
-                    opts.trim_enabled = false;
-                    expanded.push(EnqueueRequest {
-                        url: entry.url,
-                        title: Some(entry.title),
-                        uploader: entry.uploader.or_else(|| Some(media.uploader.clone())),
-                        thumbnail: entry.thumbnail.or_else(|| media.thumbnail.clone()),
-                        duration: entry.duration,
-                        options: opts,
-                    });
-                }
-                continue;
-            }
-        }
-        expanded.push(item);
-    }
+    let expanded = expand_collection_items(items).await?;
     Ok(state.queue.enqueue(&app, expanded).await)
 }
 
@@ -399,6 +428,11 @@ async fn resume_job(id: String, app: AppHandle, state: State<'_, AppState>) -> R
 #[tauri::command]
 async fn resume_all_jobs(app: AppHandle, state: State<'_, AppState>) -> Result<QueueSnapshot, String> {
     Ok(state.queue.resume_all(&app).await)
+}
+
+#[tauri::command]
+async fn retry_all_failed_jobs(app: AppHandle, state: State<'_, AppState>) -> Result<QueueSnapshot, String> {
+    Ok(state.queue.retry_all_failed(&app).await)
 }
 
 #[tauri::command]
@@ -439,6 +473,15 @@ async fn get_history(state: State<'_, AppState>) -> Result<Vec<HistoryEntry>, St
 async fn clear_history(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     state.queue.clear_history(&app).await;
     Ok(())
+}
+
+#[tauri::command]
+async fn remove_history_item(
+    id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<HistoryEntry>, String> {
+    Ok(state.queue.remove_history_item(&app, &id).await)
 }
 
 #[tauri::command]
@@ -582,8 +625,9 @@ async fn paste_and_quick_download(
             options: opts.clone(),
         })
         .collect();
-    let count = reqs.len();
-    let _ = state.queue.enqueue(&app, reqs).await;
+    let expanded = expand_collection_items(reqs).await?;
+    let count = expanded.len();
+    let _ = state.queue.enqueue(&app, expanded).await;
     Ok(count)
 }
 
@@ -839,12 +883,14 @@ pub fn run() {
             pause_all_jobs,
             resume_job,
             resume_all_jobs,
+            retry_all_failed_jobs,
             cancel_job,
             remove_job,
             clear_finished_jobs,
             set_max_concurrent,
             get_history,
             clear_history,
+            remove_history_item,
             get_config,
             save_default_options,
             save_engine_overrides,

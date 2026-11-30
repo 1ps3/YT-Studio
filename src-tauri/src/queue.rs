@@ -1,3 +1,4 @@
+use crate::apple_music::{is_apple_music_url, resolve_apple_music_download_target};
 use crate::engine::{resolve_all_paths, EngineOverrides};
 use crate::spotify::{is_spotify_url, resolve_spotify_download_target};
 use crate::ytdlp::{build_download_args, parse_progress_line, DownloadOptions, DownloadStyle, ParsedLine};
@@ -313,6 +314,15 @@ impl QueueManager {
         let _ = app.emit("history-updated", &guard.history);
     }
 
+    pub async fn remove_history_item(&self, app: &AppHandle, id: &str) -> Vec<HistoryEntry> {
+        let mut guard = self.inner.lock().await;
+        guard.history.retain(|h| h.id != id);
+        save_history(&guard.history_path, &guard.history);
+        let items = guard.history.clone();
+        let _ = app.emit("history-updated", &items);
+        items
+    }
+
     pub async fn enqueue(&self, app: &AppHandle, items: Vec<EnqueueRequest>) -> QueueSnapshot {
         let snap = {
             let mut guard = self.inner.lock().await;
@@ -446,6 +456,26 @@ impl QueueManager {
                     job.status = JobStatus::Queued;
                     job.phase_label = "QUEUED".to_string();
                     job.error = None;
+                }
+            }
+            Self::build_snapshot(&guard)
+        };
+        let _ = app.emit("queue-updated", &snap);
+        self.notify.notify_one();
+        snap
+    }
+
+    pub async fn retry_all_failed(&self, app: &AppHandle) -> QueueSnapshot {
+        let snap = {
+            let mut guard = self.inner.lock().await;
+            for job in &mut guard.jobs {
+                if matches!(job.status, JobStatus::Failed | JobStatus::Cancelled) {
+                    job.status = JobStatus::Queued;
+                    job.phase_label = "QUEUED".to_string();
+                    job.error = None;
+                    job.percent = 0.0;
+                    job.speed_bps = None;
+                    job.eta_secs = None;
                 }
             }
             Self::build_snapshot(&guard)
@@ -655,12 +685,39 @@ impl QueueManager {
             }
         }
 
-        // If this is a Spotify track URL, resolve metadata and match official audio via YouTube search
+        // If this is a Spotify or Apple Music track URL, resolve metadata and match official audio via YouTube search
         let mut effective_url = job.url.clone();
         let mut effective_opts = job.options.clone();
         if is_spotify_url(&job.url) {
             effective_opts.style = DownloadStyle::AudioOnly;
             match resolve_spotify_download_target(&job.url, Some(&job.title)).await {
+                Ok((search_query, meta_opt)) => {
+                    effective_url = search_query;
+                    if let Some(meta) = meta_opt {
+                        let snap = {
+                            let mut guard = self.inner.lock().await;
+                            if let Some(j) = guard.jobs.iter_mut().find(|j| j.id == job.id) {
+                                j.title = meta.title;
+                                j.uploader = Some(meta.uploader);
+                                j.duration = meta.duration;
+                                j.thumbnail = meta.thumbnail;
+                                j.options.style = DownloadStyle::AudioOnly;
+                                j.phase_label = "MATCHING YT".to_string();
+                            }
+                            Self::build_snapshot(&guard)
+                        };
+                        let _ = app.emit("queue-updated", &snap);
+                    }
+                }
+                Err(err) => {
+                    self.finish_job(&app, &job.id, JobStatus::Failed, None, Some(err))
+                        .await;
+                    return;
+                }
+            }
+        } else if is_apple_music_url(&job.url) {
+            effective_opts.style = DownloadStyle::AudioOnly;
+            match resolve_apple_music_download_target(&job.url, Some(&job.title)).await {
                 Ok((search_query, meta_opt)) => {
                     effective_url = search_query;
                     if let Some(meta) = meta_opt {
@@ -749,6 +806,24 @@ impl QueueManager {
                             return;
                         }
                         match parsed {
+                            ParsedLine::Meta { title, uploader } => {
+                                let title_is_raw = j.title == j.url
+                                    || j.title.starts_with("http://")
+                                    || j.title.starts_with("https://")
+                                    || j.title.starts_with("spotify:");
+                                if title_is_raw {
+                                    if let Some(t) = title {
+                                        j.title = t;
+                                        force_emit = true;
+                                    }
+                                }
+                                if j.uploader.is_none() {
+                                    if let Some(u) = uploader {
+                                        j.uploader = Some(u);
+                                        force_emit = true;
+                                    }
+                                }
+                            }
                             ParsedLine::Download {
                                 percent,
                                 speed_bps,
@@ -794,6 +869,18 @@ impl QueueManager {
                             }
                             ParsedLine::OutputFile(path) => {
                                 *final_out.lock().await = Some(path.clone());
+                                if j.title == j.url
+                                    || j.title.starts_with("http://")
+                                    || j.title.starts_with("https://")
+                                {
+                                    if let Some(stem) = PathBuf::from(&path)
+                                        .file_stem()
+                                        .and_then(|s| s.to_str())
+                                        .filter(|s| !s.trim().is_empty())
+                                    {
+                                        j.title = stem.to_string();
+                                    }
+                                }
                                 j.output_path = Some(path);
                                 force_emit = true;
                             }

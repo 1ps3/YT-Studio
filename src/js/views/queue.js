@@ -1,6 +1,6 @@
 // Queue View: Live concurrent downloads, progress bars, pause/resume/cancel/retry
 
-import { formatBytes, formatSpeed, formatEta } from "../store.js";
+import { formatBytes, formatSpeed, formatEta, detectPlatform } from "../store.js";
 
 function esc(s) {
   return String(s ?? "")
@@ -39,7 +39,9 @@ export function createQueueView(container, store, actions) {
     const q = store.queue;
     const jobs = q.jobs || [];
     const hasActive = q.activeCount > 0;
+    const hasPausable = hasActive || q.queuedCount > 0;
     const hasPaused = jobs.some((j) => j.status === "paused");
+    const hasFailed = jobs.some((j) => j.status === "failed" || j.status === "cancelled");
     const hasTerminal = jobs.some((j) => ["completed", "failed", "cancelled"].includes(j.status));
 
     container.innerHTML = `
@@ -59,8 +61,9 @@ export function createQueueView(container, store, actions) {
                 .join("")}
             </div>
           </div>
-          <button type="button" class="action-btn sm" id="btnQPauseAll" ${!hasActive ? "disabled" : ""}>PAUSE ALL</button>
+          <button type="button" class="action-btn sm" id="btnQPauseAll" ${!hasPausable ? "disabled" : ""}>PAUSE ALL</button>
           <button type="button" class="action-btn sm" id="btnQResumeAll" ${!hasPaused ? "disabled" : ""}>RESUME ALL</button>
+          ${hasFailed ? `<button type="button" class="action-btn sm primary" id="btnQRetryFailed">RETRY FAILED</button>` : ""}
           <button type="button" class="action-btn sm" id="btnQClearDone" ${!hasTerminal ? "disabled" : ""}>CLEAR FINISHED</button>
         </div>
       </div>
@@ -71,7 +74,7 @@ export function createQueueView(container, store, actions) {
         <div class="empty-state">
           <span class="tag-pill">QUEUE EMPTY</span>
           <h3>No Active Downloads</h3>
-          <p>Paste a YouTube video, playlist, or batch list in Capture—or drag any link straight onto YT Studio.</p>
+          <p>Paste any YouTube, Spotify, Apple Music, SoundCloud, TikTok, Instagram, X, or Twitch link in Capture—or drag links straight onto YT Studio.</p>
           <button type="button" class="action-btn primary sm" id="btnQGoCapture" style="margin-top:8px">GO TO CAPTURE</button>
         </div>
       `
@@ -101,6 +104,10 @@ export function createQueueView(container, store, actions) {
                     <div class="job-top">
                       <span class="job-title" title="${esc(j.title)}">${esc(j.title)}</span>
                       <div style="display:flex;align-items:center;gap:5px;flex-shrink:0">
+                        ${(() => {
+                          const plat = detectPlatform(j.url);
+                          return plat ? `<span class="tag-pill ${plat.badgeClass}">${esc(plat.label)}</span>` : "";
+                        })()}
                         ${styleTag(j.options)}
                         ${j.options?.trimEnabled ? `<span class="tag-pill accent-amber">CLIP</span>` : ""}
                         <span class="tag-pill ${isDone ? "accent-ok" : j.status === "failed" ? "accent-danger" : ""}">${esc(j.phaseLabel || j.status.toUpperCase())}</span>
@@ -164,6 +171,7 @@ export function createQueueView(container, store, actions) {
     });
     container.querySelector("#btnQPauseAll")?.addEventListener("click", () => actions.pauseAll());
     container.querySelector("#btnQResumeAll")?.addEventListener("click", () => actions.resumeAll());
+    container.querySelector("#btnQRetryFailed")?.addEventListener("click", () => actions.retryAllFailed());
     container.querySelector("#btnQClearDone")?.addEventListener("click", () => actions.clearFinished());
     container.querySelector("#btnQGoCapture")?.addEventListener("click", () => store.setActiveTab("capture"));
 
