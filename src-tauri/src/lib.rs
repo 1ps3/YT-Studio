@@ -1,6 +1,7 @@
 mod engine;
 mod queue;
 mod spotify;
+mod updater;
 mod window_frame;
 mod ytdlp;
 
@@ -20,10 +21,11 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Mutex;
 use window_frame::{
     apply_window_mode_resize, capture_current_window_bounds, emit_window_state_if_changed,
-    ensure_tray_menu_window, now_epoch_ms, position_and_show_tray_menu, query_window_state,
-    set_window_rect_atomic, show_main_window, validate_window_position, SavedWindowLayout,
-    WindowFrameState, COMPACT_ASPECT, COMPACT_DEFAULT_W, COMPACT_MAX_W, COMPACT_MIN_W, FULL_MIN_H,
-    FULL_MIN_W, CURRENT_WINDOW_IS_FULL, LAST_TRAY_BLUR_MS, WINDOW_LAYOUT_READY,
+    ensure_tray_menu_window, hide_main_window_to_tray, now_epoch_ms, position_and_show_tray_menu,
+    query_window_state, set_window_rect_atomic, show_main_window, validate_window_position,
+    SavedWindowLayout, WindowFrameState, COMPACT_ASPECT, COMPACT_DEFAULT_W, COMPACT_MAX_W,
+    COMPACT_MIN_W, CURRENT_WINDOW_IS_FULL, FULL_MIN_H, FULL_MIN_W, LAST_TRAY_BLUR_MS,
+    WINDOW_LAYOUT_READY,
 };
 use ytdlp::{inspect_url, CookiesSource, DownloadOptions, InspectedMedia};
 
@@ -87,8 +89,94 @@ fn save_config_disk(path: &Option<PathBuf>, cfg: &PersistedConfig) {
         let _ = std::fs::create_dir_all(parent);
     }
     if let Ok(json) = serde_json::to_string_pretty(cfg) {
-        let _ = std::fs::write(p, json);
+        // Crash-safe atomic write (.tmp -> rename) per desktop-kit checklist
+        let tmp = p.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, p);
+        }
     }
+}
+
+fn schedule_window_layout_save(window: tauri::WebviewWindow) {
+    use std::sync::atomic::AtomicU64;
+    static SAVE_GEN: AtomicU64 = AtomicU64::new(0);
+    if !WINDOW_LAYOUT_READY.load(Ordering::Relaxed) {
+        return;
+    }
+    let gen = SAVE_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+        if SAVE_GEN.load(Ordering::Relaxed) != gen {
+            return;
+        }
+        let state = window.state::<AppState>();
+        let mut cfg = state.config.lock().await;
+        capture_current_window_bounds(&window, &mut cfg.window_layout);
+        save_config_disk(&state.config_path, &cfg);
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn macos_tray_template_icon() -> tauri::image::Image<'static> {
+    // 44x44 (@2x Retina = 22pt) alpha-only monochrome silhouette matching YT Studio's dial-download icon.
+    // Marked `icon_as_template(true)` so macOS automatically tints it white on Dark menu bars and
+    // dark on Light menu bars while preserving the subtle 32% alpha track contrast.
+    const SIZE: usize = 44;
+    let cx = 22.0_f32;
+    let cy = 22.5_f32;
+    let arc_r = 16.5_f32;
+    let arc_hw = 1.85_f32;
+    let gap_start = 48.0_f32.to_radians();
+    let gap_end = 132.0_f32.to_radians();
+    let cap1_x = cx + arc_r * gap_start.cos();
+    let cap1_y = cy + arc_r * gap_start.sin();
+    let cap2_x = cx + arc_r * gap_end.cos();
+    let cap2_y = cy + arc_r * gap_end.sin();
+
+    fn dist_seg(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+        let pax = px - ax;
+        let pay = py - ay;
+        let bax = bx - ax;
+        let bay = by - ay;
+        let h = ((pax * bax + pay * bay) / (bax * bax + bay * bay)).clamp(0.0, 1.0);
+        (pax - bax * h).hypot(pay - bay * h)
+    }
+
+    let mut rgba = vec![0u8; SIZE * SIZE * 4];
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let mut alpha_sum = 0.0_f32;
+            for sy in 0..4 {
+                let fy = y as f32 + (sy as f32 + 0.5) * 0.25;
+                let dy = fy - cy;
+                for sx in 0..4 {
+                    let fx = x as f32 + (sx as f32 + 0.5) * 0.25;
+                    let dx = fx - cx;
+                    let r = (dx * dx + dy * dy).sqrt();
+                    let ang = dy.atan2(dx);
+                    let in_gap = ang > gap_start && ang < gap_end;
+                    let on_arc = ((r - arc_r).abs() <= arc_hw && !in_gap)
+                        || (fx - cap1_x).hypot(fy - cap1_y) <= arc_hw
+                        || (fx - cap2_x).hypot(fy - cap2_y) <= arc_hw;
+
+                    let on_stem = dist_seg(dx, dy, 0.0, -7.2, 0.0, 4.0) <= 1.55;
+                    let on_left = dist_seg(dx, dy, -5.2, -0.4, 0.0, 4.8) <= 1.55;
+                    let on_right = dist_seg(dx, dy, 5.2, -0.4, 0.0, 4.8) <= 1.55;
+                    let on_bar = dist_seg(dx, dy, -5.8, 8.2, 5.8, 8.2) <= 1.35;
+
+                    if on_arc || on_stem || on_left || on_right || on_bar {
+                        alpha_sum += 1.0;
+                    }
+                }
+            }
+            if alpha_sum > 0.0 {
+                let alpha = ((alpha_sum / 16.0) * 255.0).round().clamp(0.0, 255.0) as u8;
+                let idx = (y * SIZE + x) * 4;
+                rgba[idx + 3] = alpha;
+            }
+        }
+    }
+    tauri::image::Image::new_owned(rgba, SIZE as u32, SIZE as u32)
 }
 
 fn close_action_pref_key() -> &'static str {
@@ -589,15 +677,31 @@ async fn toggle_fullscreen_window(window: tauri::WebviewWindow) -> Result<Window
 }
 
 #[tauri::command]
-async fn hide_to_tray(window: tauri::WebviewWindow) -> Result<(), String> {
-    let _ = window.hide();
-    #[cfg(target_os = "macos")]
-    {
-        let _ = window
-            .app_handle()
-            .set_activation_policy(tauri::ActivationPolicy::Accessory);
-    }
+async fn hide_to_tray(app: AppHandle) -> Result<(), String> {
+    hide_main_window_to_tray(&app);
     Ok(())
+}
+
+#[tauri::command]
+fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+async fn install_app_update(
+    portable_url: String,
+    setup_url: String,
+    fallback_url: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let _ = state.queue.pause_all(&app).await;
+    if let Some(win) = app.get_webview_window("main") {
+        let mut cfg = state.config.lock().await;
+        capture_current_window_bounds(&win, &mut cfg.window_layout);
+        save_config_disk(&state.config_path, &cfg);
+    }
+    updater::install_app_update_inner(portable_url, setup_url, fallback_url, app, || {}).await
 }
 
 #[tauri::command]
@@ -766,6 +870,9 @@ pub fn run() {
             tray_menu_action,
             get_system_appearance,
             get_system_accent,
+            get_app_version,
+            install_app_update,
+            updater::open_external_url,
         ])
         .setup(|app| {
             let cfg_dir = app.path().app_config_dir().ok();
@@ -912,6 +1019,13 @@ pub fn run() {
                     _ => {}
                 });
 
+            #[cfg(target_os = "macos")]
+            {
+                tray_builder = tray_builder
+                    .icon(macos_tray_template_icon())
+                    .icon_as_template(true);
+            }
+            #[cfg(not(target_os = "macos"))]
             if let Some(icon) = app.default_window_icon().cloned() {
                 tray_builder = tray_builder.icon(icon);
             }
@@ -941,6 +1055,7 @@ pub fn run() {
                 tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
                     if let Some(wv) = window.app_handle().get_webview_window("main") {
                         let _ = emit_window_state_if_changed(&wv, false);
+                        schedule_window_layout_save(wv);
                     }
                 }
                 tauri::WindowEvent::CloseRequested { api, .. } => {
@@ -961,13 +1076,7 @@ pub fn run() {
                     match close_action.as_deref() {
                         Some("tray") => {
                             api.prevent_close();
-                            let _ = window.hide();
-                            #[cfg(target_os = "macos")]
-                            {
-                                let _ = window
-                                    .app_handle()
-                                    .set_activation_policy(tauri::ActivationPolicy::Accessory);
-                            }
+                            hide_main_window_to_tray(window.app_handle());
                         }
                         Some("quit") => {
                             // Let window close cleanly

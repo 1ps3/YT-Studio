@@ -30,6 +30,14 @@ cargo tauri build --no-bundle
 .\build-windows.ps1
 ```
 
+## First-Launch Note for macOS
+
+Because GitHub Actions builds are not Apple-notarized, run this once after dragging **YT Studio.app** into `/Applications` (subsequent in-app updates clear quarantine automatically):
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/YT Studio.app"
+```
+
 ## License
 
 MIT

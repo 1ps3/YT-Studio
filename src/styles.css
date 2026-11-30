@@ -267,6 +267,18 @@ html.is-snapped body {
   background: rgba(245, 184, 61, 0.08);
 }
 
+.telemetry-pill.update-avail-pill {
+  color: #99f6e4;
+  border-color: rgba(45, 212, 191, 0.48);
+  background: rgba(45, 212, 191, 0.14);
+}
+
+.telemetry-pill.update-avail-pill:hover {
+  color: #ffffff;
+  border-color: rgba(45, 212, 191, 0.8);
+  background: rgba(45, 212, 191, 0.24);
+}
+
 .pill-dot {
   width: 6px;
   height: 6px;

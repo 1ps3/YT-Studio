@@ -165,7 +165,10 @@ fn save_history(path: &Option<PathBuf>, items: &[HistoryEntry]) {
         let _ = std::fs::create_dir_all(parent);
     }
     if let Ok(json) = serde_json::to_string_pretty(items) {
-        let _ = std::fs::write(p, json);
+        let tmp = p.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, p);
+        }
     }
 }
 

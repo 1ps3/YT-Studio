@@ -1,6 +1,6 @@
 [package]
 name = "yt-studio"
-version = "0.1.5"
+version = "0.1.6"
 description = "Studio-grade YouTube media downloader with style & quality control, stream inspection, clip trimming, batch queue, and floating drop-pod"
 authors = ["1ps3"]
 license = "MIT"

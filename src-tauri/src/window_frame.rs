@@ -471,14 +471,24 @@ pub fn capture_current_window_bounds(
     }
 }
 
+pub fn hide_main_window_to_tray(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    }
+}
+
 pub fn show_main_window(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     {
         let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     }
     if let Some(win) = app.get_webview_window("main") {
-        let _ = win.unminimize();
         let _ = win.show();
+        let _ = win.unminimize();
         let _ = win.set_focus();
     }
 }

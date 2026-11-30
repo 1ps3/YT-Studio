@@ -3,6 +3,7 @@
 
 import { store, formatSpeed, extractUrls } from "./store.js";
 import { applyThemeToDocument } from "./themes.js";
+import { checkForGithubUpdate, triggerAppUpdate } from "./updater.js";
 import { initCustomSelects } from "./components/select.js";
 import { createCaptureView } from "./views/capture.js";
 import { createOutputDock } from "./views/output-dock.js";
@@ -35,6 +36,7 @@ const engDot = document.getElementById("engDot");
 const engLabel = document.getElementById("engLabel");
 const ffPill = document.getElementById("ffPill");
 const speedPill = document.getElementById("speedPill");
+const updatePill = document.getElementById("updatePill");
 const navQueueBadge = document.getElementById("navQueueBadge");
 const btnPin = document.getElementById("btnPin");
 const btnMax = document.getElementById("btnMax");
@@ -164,6 +166,35 @@ const actions = {
   resizeCompact(width) {
     invoke("resize_compact_window", { width }).catch(() => {});
   },
+  async checkForUpdates(silent = false) {
+    const ver = store.appVersion || (await invoke("get_app_version").catch(() => "0.1.6"));
+    store.appVersion = ver;
+    const res = await checkForGithubUpdate(ver, { isMac: isMacOS });
+    store.updateInfo = res;
+    store.emit("update", res);
+    if (res.status === "available") {
+      updatePill.hidden = false;
+      updatePill.textContent = `UPDATE v${res.latestVersion}`;
+      updatePill.title = `Click to install YT Studio v${res.latestVersion}`;
+      if (!silent) toast(res.message);
+    } else {
+      updatePill.hidden = true;
+      if (!silent) toast(res.message, res.status === "error");
+    }
+    return res;
+  },
+  async installAppUpdate() {
+    if (!store.updateInfo || store.updateInfo.status !== "available") return;
+    toast(`Downloading YT Studio v${store.updateInfo.latestVersion}...`);
+    updatePill.disabled = true;
+    updatePill.textContent = "UPDATING...";
+    const ok = await triggerAppUpdate(store.updateInfo, invoke);
+    if (!ok) {
+      updatePill.disabled = false;
+      updatePill.textContent = `UPDATE v${store.updateInfo.latestVersion}`;
+      toast("Opened GitHub release in browser", true);
+    }
+  },
 };
 
 // Mount views
@@ -193,6 +224,7 @@ store.on("tab", switchTab);
 
 engPill.addEventListener("click", () => store.setActiveTab("settings"));
 ffPill.addEventListener("click", () => store.setActiveTab("settings"));
+updatePill?.addEventListener("click", () => actions.installAppUpdate());
 
 // --- Topbar Telemetry Sync ---
 function syncTopbarEngine(eng) {
@@ -513,12 +545,15 @@ listen("toast-message", (e) => {
 listen("request-close-prompt", () => showCloseModal());
 
 // --- Boot Hydration ---
-store.hydrate().then(() => {
+store.hydrate().then(async () => {
   const theme = store.getUiPref("theme", isMacOS ? "liquidglass" : "obsidian");
   applyThemeToDocument(theme);
   isPinnedFull = Boolean(store.getUiPref("pinned", false));
   isPinnedCompact = store.getUiPref("pinnedCompact", true) !== false;
   btnPin.classList.toggle("active", isPinnedFull);
   btnPinCompact.classList.toggle("active", isPinnedCompact);
+  store.appVersion = await invoke("get_app_version").catch(() => "0.1.6");
+  store.emit("update", store.updateInfo);
   syncMaximizeBtn();
+  setTimeout(() => actions.checkForUpdates(true), 4000);
 });

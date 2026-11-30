@@ -143,6 +143,21 @@ export function createSettingsView(container, store, actions) {
             </div>
             <button type="button" class="switch-toggle ${hotkeysOn ? "on" : ""}" id="togHotkeys"></button>
           </div>
+
+          <div class="set-row">
+            <div class="set-row-copy">
+              <div class="set-row-title">YT Studio Updates · v${esc(store.appVersion || "0.1.6")}</div>
+              <div class="set-row-desc">${esc(store.updateInfo?.message || "Checks GitHub Releases (1ps3/YT-Studio)")}</div>
+            </div>
+            <div class="set-row-ctrl">
+              ${
+                store.updateInfo?.status === "available"
+                  ? `<button type="button" class="action-btn sm primary" id="btnInstallAppUpd">INSTALL v${esc(store.updateInfo.latestVersion)}</button>`
+                  : ""
+              }
+              <button type="button" class="action-btn sm" id="btnCheckAppUpd">CHECK</button>
+            </div>
+          </div>
         </div>
 
         <!-- OUTPUT & NETWORK DEFAULTS -->
@@ -225,6 +240,13 @@ export function createSettingsView(container, store, actions) {
       render();
     });
 
+    container.querySelector("#btnCheckAppUpd")?.addEventListener("click", () => {
+      actions.checkForUpdates(false);
+    });
+    container.querySelector("#btnInstallAppUpd")?.addEventListener("click", () => {
+      actions.installAppUpdate();
+    });
+
     container.querySelector("#btnSetPickDir")?.addEventListener("click", async () => {
       const picked = await actions.pickOutputFolder(store.options.outputDir);
       if (picked) store.updateOptions({ outputDir: picked });
@@ -247,6 +269,7 @@ export function createSettingsView(container, store, actions) {
   store.on("engine", render);
   store.on("engine-install", render);
   store.on("options", render);
+  store.on("update", render);
   store.on("hydrated", render);
   render();
 }
