@@ -3,15 +3,15 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Position, Size};
 
-pub const FULL_MIN_W: f64 = 1080.0;
-pub const FULL_MIN_H: f64 = 680.0;
+pub const FULL_MIN_W: f64 = 1180.0;
+pub const FULL_MIN_H: f64 = 720.0;
 
-pub const COMPACT_NATIVE_W: f64 = 512.0;
-pub const COMPACT_NATIVE_H: f64 = 310.0;
+pub const COMPACT_NATIVE_W: f64 = 520.0;
+pub const COMPACT_NATIVE_H: f64 = 368.0;
 pub const COMPACT_ASPECT: f64 = COMPACT_NATIVE_W / COMPACT_NATIVE_H;
-pub const COMPACT_DEFAULT_W: f64 = 440.0;
-pub const COMPACT_MIN_W: f64 = 320.0;
-pub const COMPACT_MAX_W: f64 = 620.0;
+pub const COMPACT_DEFAULT_W: f64 = 520.0;
+pub const COMPACT_MIN_W: f64 = 460.0;
+pub const COMPACT_MAX_W: f64 = 740.0;
 
 pub const TRAY_MENU_W: f64 = 242.0;
 pub const TRAY_MENU_H: f64 = 248.0;

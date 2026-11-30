@@ -15,9 +15,9 @@ const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const { getCurrentWindow } = window.__TAURI__.window;
 
-const COMPACT_RATIO = 512 / 310;
-const DEFAULT_COMPACT_W = 440;
-const FULL_SIZE = { width: 1240, height: 760, minWidth: 1080, minHeight: 680 };
+const COMPACT_RATIO = 520 / 368;
+const DEFAULT_COMPACT_W = 520;
+const FULL_SIZE = { width: 1260, height: 770, minWidth: 1180, minHeight: 720 };
 
 const isMacOS = /Mac|Macintosh|MacIntel/i.test(navigator.platform || navigator.userAgent || "");
 document.documentElement.dataset.platform = isMacOS ? "macos" : "windows";
@@ -36,7 +36,6 @@ const ffPill = document.getElementById("ffPill");
 const speedPill = document.getElementById("speedPill");
 const navQueueBadge = document.getElementById("navQueueBadge");
 const btnPin = document.getElementById("btnPin");
-const btnPinCompact = document.getElementById("btnPinCompact");
 const btnMax = document.getElementById("btnMax");
 const dropOverlay = document.getElementById("dropOverlay");
 const toastStack = document.getElementById("toastStack");
@@ -173,6 +172,7 @@ createQueueView(document.getElementById("paneQueue"), store, actions);
 createHistoryView(document.getElementById("paneHistory"), store, actions);
 createSettingsView(document.getElementById("paneSettings"), store, actions);
 const compactWidget = createCompactWidget(document.getElementById("compactView"), store, actions);
+const btnPinCompact = document.getElementById("btnPinCompact");
 
 // --- Navigation Tabs ---
 function switchTab(tab) {
@@ -257,7 +257,7 @@ async function setWindowMode(full) {
     const compactH = Math.round(compactW / COMPACT_RATIO);
     const spec = full
       ? FULL_SIZE
-      : { width: compactW, height: compactH, minWidth: 320, minHeight: Math.round(320 / COMPACT_RATIO) };
+      : { width: compactW, height: compactH, minWidth: 460, minHeight: Math.round(460 / COMPACT_RATIO) };
 
     await invoke("set_window_size", {
       width: spec.width,

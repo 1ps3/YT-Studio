@@ -1,6 +1,6 @@
 // Settings View: Auto-Managed Engine, Studio Themes, Output & Network Defaults
 
-import { getVisibleThemes, COMPACT_LED_MODES, applyThemeToDocument } from "../themes.js";
+import { getVisibleThemes, applyThemeToDocument } from "../themes.js";
 import { FILENAME_TEMPLATES } from "../store.js";
 
 function esc(s) {
@@ -20,7 +20,6 @@ export function createSettingsView(container, store, actions) {
     const inst = store.engineInstallState;
     const o = store.options;
     const curTheme = store.getUiPref("theme", "obsidian");
-    const curLed = store.getUiPref("compactTheme", "white");
     const closeAction = store.getUiPref(closePrefKey, "ask") || "ask";
     const hotkeysOn = store.getUiPref("hotkeysEnabled", true) !== false;
     const visibleThemes = getVisibleThemes(isMacOS);
@@ -33,10 +32,10 @@ export function createSettingsView(container, store, actions) {
             <span class="engine-bin-name">${label}</span>
             <span class="pill-dot ${ok ? "ok" : "warn"}"></span>
           </div>
-          <div class="engine-bin-ver" title="${esc(info?.path || "Not installed")}">
+          <div class="engine-bin-ver" title="${esc(info?.version || info?.path || "Not installed")}">
             ${ok ? esc(info.version || "Available") : "Not installed"}
           </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:2px">
+          <div class="engine-bin-foot">
             <span class="micro-label">${esc((info?.source || "missing").toUpperCase())}</span>
             <button type="button" class="action-btn sm" style="padding:2px 7px;font-size:8.5px" data-instbin="${key}" ${inst?.running ? "disabled" : ""}>${ok ? "UPDATE" : "INSTALL"}</button>
           </div>
@@ -62,12 +61,12 @@ export function createSettingsView(container, store, actions) {
 
       <!-- AUTO-MANAGED ENGINE CARD -->
       <div class="studio-card">
-        <div class="card-head">
-          <div>
+        <div class="card-head" style="flex-wrap:wrap">
+          <div style="min-width:0;flex:1 1 260px">
             <div class="card-title">MEDIA ENGINE (AUTO-MANAGED)</div>
-            <div class="set-row-desc">Managed folder: <span class="stream-mono">${esc(eng?.managedDir || "—")}</span></div>
+            <div class="set-row-desc" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(eng?.managedDir || "")}">Managed folder: <span class="stream-mono">${esc(eng?.managedDir || "—")}</span></div>
           </div>
-          <div style="display:flex;gap:6px">
+          <div style="display:flex;gap:6px;flex-shrink:0">
             <button type="button" class="action-btn sm" id="btnEngRefresh" ${inst?.running ? "disabled" : ""}>RE-CHECK</button>
             <button type="button" class="action-btn sm primary" id="btnEngInstallAll" ${inst?.running ? "disabled" : ""}>${inst?.running ? "INSTALLING..." : "INSTALL / UPDATE ALL"}</button>
           </div>
@@ -97,12 +96,12 @@ export function createSettingsView(container, store, actions) {
         }
 
         <div class="set-row">
-          <div>
+          <div class="set-row-copy">
             <div class="set-row-title">Custom Binaries Directory (Optional)</div>
             <div class="set-row-desc">Override managed &amp; PATH lookup with a custom folder containing yt-dlp / ffmpeg</div>
           </div>
-          <div style="display:flex;gap:6px;align-items:center">
-            <input type="text" id="setCustomBinDir" class="studio-input" style="width:240px;padding:5px 8px;font-size:10.5px" placeholder="Leave blank for auto-managed" value="${esc(store.engineOverrides?.customBinDir || "")}" />
+          <div class="set-row-ctrl">
+            <input type="text" id="setCustomBinDir" class="studio-input set-input-sm" placeholder="Leave blank for auto-managed" value="${esc(store.engineOverrides?.customBinDir || "")}" />
             <button type="button" class="action-btn sm" id="btnSaveBinDir">SAVE</button>
           </div>
         </div>
@@ -114,11 +113,11 @@ export function createSettingsView(container, store, actions) {
           <div class="card-title">APPEARANCE &amp; STUDIO WORKFLOW</div>
 
           <div class="set-row">
-            <div>
+            <div class="set-row-copy">
               <div class="set-row-title">Studio Theme</div>
               <div class="set-row-desc">Matches iD Interface surface &amp; texture suite</div>
             </div>
-            <select class="dock-select" id="setThemeSelect" style="width:170px">
+            <select class="dock-select set-select-fixed" id="setThemeSelect">
               ${visibleThemes
                 .map((t) => `<option value="${t.id}" ${t.id === curTheme ? "selected" : ""}>${t.name}</option>`)
                 .join("")}
@@ -126,19 +125,7 @@ export function createSettingsView(container, store, actions) {
           </div>
 
           <div class="set-row">
-            <div>
-              <div class="set-row-title">Compact Pod Speed LEDs</div>
-              <div class="set-row-desc">LED color styling in floating drop-pod mode</div>
-            </div>
-            <div class="seg-group">
-              ${COMPACT_LED_MODES.map(
-                (m) => `<button type="button" class="seg-btn ${m.id === curLed ? "active" : ""}" data-led="${m.id}">${m.label}</button>`
-              ).join("")}
-            </div>
-          </div>
-
-          <div class="set-row">
-            <div>
+            <div class="set-row-copy">
               <div class="set-row-title">Window Close Action</div>
               <div class="set-row-desc">Behavior when clicking the top-right close button</div>
             </div>
@@ -150,9 +137,9 @@ export function createSettingsView(container, store, actions) {
           </div>
 
           <div class="set-row">
-            <div>
+            <div class="set-row-copy">
               <div class="set-row-title">Studio Hotkeys</div>
-              <div class="set-row-desc">C Compact Drop-Pod · Ctrl+Enter Download · F11 Fullscreen</div>
+              <div class="set-row-desc">C Compact Mode · Ctrl+Enter Download · F11 Fullscreen</div>
             </div>
             <button type="button" class="switch-toggle ${hotkeysOn ? "on" : ""}" id="togHotkeys"></button>
           </div>
@@ -163,22 +150,22 @@ export function createSettingsView(container, store, actions) {
           <div class="card-title">OUTPUT &amp; NETWORK DEFAULTS</div>
 
           <div class="set-row">
-            <div>
+            <div class="set-row-copy">
               <div class="set-row-title">Download Folder</div>
-              <div class="set-row-desc" style="max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(o.outputDir)}">${esc(o.outputDir || "Not set")}</div>
+              <div class="set-row-desc set-ellipsis" title="${esc(o.outputDir)}">${esc(o.outputDir || "Not set")}</div>
             </div>
-            <div style="display:flex;gap:6px">
+            <div class="set-row-ctrl">
               <button type="button" class="action-btn sm" id="btnSetPickDir">BROWSE</button>
               <button type="button" class="action-btn sm" id="btnSetOpenDir">OPEN</button>
             </div>
           </div>
 
           <div class="set-row">
-            <div>
-              <div class="set-row-title">Filename Template Preset</div>
+            <div class="set-row-copy">
+              <div class="set-row-title">Filename Template</div>
               <div class="set-row-desc">Audio-only auto-strips height tags cleanly</div>
             </div>
-            <select class="dock-select" id="setTplPreset" style="width:170px">
+            <select class="dock-select set-select-fixed" id="setTplPreset">
               ${FILENAME_TEMPLATES.map(
                 (t) => `<option value="${esc(t.id)}" ${o.filenameTemplate === t.id ? "selected" : ""}>${t.label}</option>`
               ).join("")}
@@ -186,18 +173,19 @@ export function createSettingsView(container, store, actions) {
           </div>
 
           <div class="set-row">
-            <div>
-              <div class="set-row-title">Custom yt-dlp Output Pattern</div>
+            <div class="set-row-copy">
+              <div class="set-row-title">Custom Output Pattern</div>
+              <div class="set-row-desc">yt-dlp filename template tokens</div>
             </div>
-            <input type="text" id="setTplCustom" class="studio-input" style="width:210px;padding:5px 8px;font-size:10.5px" value="${esc(o.filenameTemplate)}" />
+            <input type="text" id="setTplCustom" class="studio-input set-input-sm" value="${esc(o.filenameTemplate)}" />
           </div>
 
           <div class="set-row">
-            <div>
+            <div class="set-row-copy">
               <div class="set-row-title">Bandwidth Rate Limit</div>
               <div class="set-row-desc">Cap per-worker download throughput</div>
             </div>
-            <select class="dock-select" id="setRateLimit" style="width:130px">
+            <select class="dock-select" id="setRateLimit" style="width:130px;flex-shrink:0">
               ${rateOpts
                 .map((r) => `<option value="${r.id}" ${(o.rateLimit || "") === r.id ? "selected" : ""}>${r.label}</option>`)
                 .join("")}
@@ -222,13 +210,6 @@ export function createSettingsView(container, store, actions) {
       const id = ev.target.value;
       applyThemeToDocument(id);
       store.saveUiPref("theme", id);
-    });
-
-    container.querySelectorAll("[data-led]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        store.saveUiPref("compactTheme", btn.dataset.led);
-        render();
-      });
     });
 
     container.querySelectorAll("[data-closeact]").forEach((btn) => {

@@ -1707,17 +1707,18 @@ html.is-snapped body {
    ========================= */
 .settings-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(410px, 1fr));
   gap: 10px;
 }
 
 .engine-bin-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
 .engine-bin-tile {
+  min-width: 0;
   background: var(--bg-inset);
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
@@ -1731,6 +1732,15 @@ html.is-snapped body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
+}
+
+.engine-bin-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
 }
 
 .engine-bin-name {
@@ -1753,7 +1763,8 @@ html.is-snapped body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px;
   padding: 8px 0;
   border-top: 1px solid var(--border-subtle);
 }
@@ -1761,6 +1772,36 @@ html.is-snapped body {
 .set-row:first-of-type {
   border-top: none;
   padding-top: 2px;
+}
+
+.set-row-copy {
+  flex: 1 1 170px;
+  min-width: 0;
+}
+
+.set-row-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.set-select-fixed {
+  width: 170px;
+  flex-shrink: 0;
+}
+
+.set-input-sm {
+  width: 210px;
+  max-width: 100%;
+  padding: 5px 8px;
+  font-size: 10.5px;
+}
+
+.set-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .set-row-title {
@@ -1776,7 +1817,7 @@ html.is-snapped body {
 }
 
 /* =========================
-   COMPACT FLOATING DROP-POD (Stealth Obsidian Faceplate)
+   COMPACT MINI DOWNLOADER POD
    ========================= */
 .compact-view {
   position: relative;
@@ -1790,32 +1831,190 @@ html.is-snapped body {
   display: none;
 }
 
-.compact-hw-scaler {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 512px;
-  height: 310px;
-  transform-origin: top left;
+.compact-pod-root {
+  width: 100%;
+  height: 100%;
 }
 
-.compact-hw-unit {
-  position: relative;
-  width: 512px;
-  height: 310px;
-  padding: 16px 15px;
+.cmp-pod {
+  --deck-glow: #ec2f8c;
+  --deck-accent: #f472b6;
+  width: 100%;
+  height: 100%;
+  padding: 10px 12px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  background:
+    radial-gradient(85% 96px at 50% -18px, color-mix(in srgb, var(--deck-glow) 16%, transparent) 0%, transparent 100%),
+    var(--bg-pod);
+  transition: background 180ms ease;
+}
+
+.cmp-pod.style-video-audio {
+  --deck-glow: #ec2f8c;
+  --deck-accent: #f472b6;
+}
+.cmp-pod.style-audio-only {
+  --deck-glow: #2dd4bf;
+  --deck-accent: #5eead4;
+}
+.cmp-pod.style-video-only {
+  --deck-glow: #a832f5;
+  --deck-accent: #c084fc;
+}
+.cmp-pod.drag-hot {
+  --deck-glow: #2dd4bf;
+  outline: 1.5px dashed rgba(45, 212, 191, 0.7);
+  outline-offset: -4px;
+}
+
+.cmp-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background:
-    radial-gradient(62% 86px at 50% -14px, var(--unit-glow, rgba(236, 47, 140, 0.14)) 0%, transparent 100%),
-    var(--hw-tex),
-    linear-gradient(180deg, var(--hw-bg-top, #16161a) 0%, var(--hw-bg-bot, #101014) 100%);
-  transition: background 200ms ease;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
-.compact-hw-unit.drag-hot {
-  --unit-glow: rgba(45, 212, 191, 0.34);
+.cmp-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cmp-win-btns {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.cmp-intake-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cmp-url-input {
+  padding: 6px 10px;
+  font-size: 11px;
+  height: 30px;
+}
+
+.cmp-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cmp-pick-btn {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  padding: 4px 8px;
+}
+
+.cmp-stage {
+  flex: 1 1 auto;
+  min-height: 74px;
+  display: flex;
+  align-items: stretch;
+}
+
+.cmp-inspect-card,
+.cmp-active-box,
+.cmp-info-box {
+  width: 100%;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cmp-active-box {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 6px;
+}
+
+.cmp-thumb {
+  position: relative;
+  width: 96px;
+  height: 54px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: #08080a;
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.cmp-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cmp-dur {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  color: #ffffff;
+  background: rgba(8, 8, 10, 0.85);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.cmp-info-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmp-info-sub {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmp-speed-card {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cmp-speed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cmp-wave-slot {
+  width: 100%;
+  height: 58px;
+  background:
+    radial-gradient(85% 36px at 50% -6px, color-mix(in srgb, var(--deck-glow) 13%, transparent) 0%, transparent 100%),
+    var(--bg-inset);
+  border: 1px solid color-mix(in srgb, var(--deck-glow) 22%, var(--border));
+  border-radius: 10px;
+  overflow: hidden;
 }
 
 .compact-left-col {
@@ -2375,12 +2574,11 @@ body.tray-menu-body {
 }
 
 :root[data-theme="mono"] .master-dock,
-:root[data-theme="mono"] .compact-hw-unit {
+:root[data-theme="mono"] .cmp-pod {
   --deck-glow: #ffffff !important;
   --deck-glow-strong: rgba(255, 255, 255, 0.09) !important;
   --deck-glow-soft: rgba(255, 255, 255, 0.03) !important;
   --deck-accent: #e4e4e8 !important;
-  --unit-glow: rgba(255, 255, 255, 0.08) !important;
 }
 
 :root[data-theme="mono"] .switch-toggle.on {
