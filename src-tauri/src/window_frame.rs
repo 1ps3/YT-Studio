@@ -438,35 +438,60 @@ pub fn emit_window_state_if_changed(
     state
 }
 
-pub fn capture_current_window_bounds(
-    window: &tauri::WebviewWindow,
-    layout: &mut SavedWindowLayout,
-) {
+#[derive(Debug, Clone)]
+pub struct WindowBoundsSnapshot {
+    pub is_full: bool,
+    pub minimized: bool,
+    pub state: WindowFrameState,
+    pub pos: Option<PhysicalPosition<i32>>,
+    pub size: Option<tauri::PhysicalSize<u32>>,
+}
+
+/// Snapshot geometry directly from the window WITHOUT holding any application mutex.
+/// Safe to call from either the main GUI thread or an async worker before locking config.
+pub fn snapshot_window_bounds(window: &tauri::WebviewWindow) -> Option<WindowBoundsSnapshot> {
     if !WINDOW_LAYOUT_READY.load(Ordering::Relaxed) {
-        return;
+        return None;
     }
     let is_full = CURRENT_WINDOW_IS_FULL.load(Ordering::Relaxed);
-    layout.mode = Some(if is_full { "full" } else { "compact" }.to_string());
+    let minimized = window.is_minimized().unwrap_or(false);
     let state = query_window_state(window);
+    Some(WindowBoundsSnapshot {
+        is_full,
+        minimized,
+        state,
+        pos: window.outer_position().ok(),
+        size: window.outer_size().ok(),
+    })
+}
+
+/// Pure in-memory merge of a pre-captured window snapshot into `SavedWindowLayout`.
+/// Never touches any OS window APIs, so it is deadlock-free while holding a mutex.
+pub fn apply_window_bounds(snap: &WindowBoundsSnapshot, layout: &mut SavedWindowLayout) {
+    let is_full = snap.is_full;
+    layout.mode = Some(if is_full { "full" } else { "compact" }.to_string());
+    if snap.minimized {
+        return;
+    }
     if is_full {
-        layout.full.maximized = state.maximized;
-        if state.maximized || state.fullscreen || state.snapped {
-            return;
-        }
-        if let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) {
-            if size.width >= 600 && size.height >= 400 {
-                layout.full.x = Some(pos.x);
-                layout.full.y = Some(pos.y);
-                layout.full.width = Some(size.width);
-                layout.full.height = Some(size.height);
+        layout.full.maximized = snap.state.maximized;
+        if !snap.state.maximized && !snap.state.fullscreen && !snap.state.snapped {
+            if let (Some(pos), Some(size)) = (snap.pos, snap.size) {
+                if pos.x > -30000 && pos.y > -30000 && size.width >= 600 && size.height >= 400 {
+                    layout.full.x = Some(pos.x);
+                    layout.full.y = Some(pos.y);
+                    layout.full.width = Some(size.width);
+                    layout.full.height = Some(size.height);
+                }
             }
         }
-    } else if let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) {
-        if size.width >= 200 && size.height >= 120 {
+    } else if let (Some(pos), Some(size)) = (snap.pos, snap.size) {
+        if pos.x > -30000 && pos.y > -30000 && size.width >= 200 && size.height >= 120 {
             layout.compact.x = Some(pos.x);
             layout.compact.y = Some(pos.y);
             layout.compact.width = Some(size.width);
             layout.compact.height = Some(size.height);
+            layout.compact.maximized = false;
         }
     }
 }

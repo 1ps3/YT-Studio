@@ -13,7 +13,7 @@ use engine::{
 use queue::{EnqueueRequest, HistoryEntry, QueueManager, QueueSnapshot};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, Size, State};
@@ -21,12 +21,12 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Mutex;
 use window_frame::{
-    apply_window_mode_resize, capture_current_window_bounds, emit_window_state_if_changed,
+    apply_window_bounds, apply_window_mode_resize, emit_window_state_if_changed,
     ensure_tray_menu_window, hide_main_window_to_tray, now_epoch_ms, position_and_show_tray_menu,
-    query_window_state, set_window_rect_atomic, show_main_window, validate_window_position,
-    SavedWindowLayout, WindowFrameState, COMPACT_ASPECT, COMPACT_DEFAULT_W, COMPACT_MAX_W,
-    COMPACT_MIN_W, CURRENT_WINDOW_IS_FULL, FULL_MIN_H, FULL_MIN_W, LAST_TRAY_BLUR_MS,
-    WINDOW_LAYOUT_READY,
+    query_window_state, set_window_rect_atomic, show_main_window, snapshot_window_bounds,
+    validate_window_position, SavedWindowLayout, WindowFrameState, COMPACT_ASPECT,
+    COMPACT_DEFAULT_W, COMPACT_MAX_W, COMPACT_MIN_W, CURRENT_WINDOW_IS_FULL, FULL_MIN_H,
+    FULL_MIN_W, LAST_TRAY_BLUR_MS, WINDOW_LAYOUT_READY,
 };
 use ytdlp::{inspect_url, CookiesSource, DownloadOptions, InspectedMedia};
 
@@ -72,6 +72,13 @@ struct AppState {
     config_path: Option<PathBuf>,
     managed_bin_dir: PathBuf,
     queue: QueueManager,
+    engine_ready_cached: AtomicBool,
+}
+
+static LAYOUT_SAVE_GEN: AtomicU64 = AtomicU64::new(0);
+
+fn cancel_pending_layout_save() {
+    LAYOUT_SAVE_GEN.fetch_add(1, Ordering::Relaxed);
 }
 
 fn load_config(path: &Option<PathBuf>) -> PersistedConfig {
@@ -99,20 +106,22 @@ fn save_config_disk(path: &Option<PathBuf>, cfg: &PersistedConfig) {
 }
 
 fn schedule_window_layout_save(window: tauri::WebviewWindow) {
-    use std::sync::atomic::AtomicU64;
-    static SAVE_GEN: AtomicU64 = AtomicU64::new(0);
     if !WINDOW_LAYOUT_READY.load(Ordering::Relaxed) {
         return;
     }
-    let gen = SAVE_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+    let save_gen = LAYOUT_SAVE_GEN.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(450)).await;
-        if SAVE_GEN.load(Ordering::Relaxed) != gen {
+        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+        if LAYOUT_SAVE_GEN.load(Ordering::Relaxed) != save_gen {
             return;
         }
+        // Snapshot window bounds OFF-LOCK first so we never hold `config` across OS window getters
+        let Some(snap) = snapshot_window_bounds(&window) else {
+            return;
+        };
         let state = window.state::<AppState>();
         let mut cfg = state.config.lock().await;
-        capture_current_window_bounds(&window, &mut cfg.window_layout);
+        apply_window_bounds(&snap, &mut cfg.window_layout);
         save_config_disk(&state.config_path, &cfg);
     });
 }
@@ -248,15 +257,57 @@ fn open_path_in_os(path: &str, reveal: bool) -> Result<(), String> {
     Ok(())
 }
 
-async fn build_tray_state(app: &AppHandle) -> TrayMenuState {
+fn build_tray_menu_state_nonblocking(app: &AppHandle) -> Option<TrayMenuState> {
     let state = app.state::<AppState>();
+    let default_theme = if cfg!(target_os = "macos") {
+        "liquidglass"
+    } else {
+        "obsidian"
+    };
+    let (theme, output_dir) = match state.config.try_lock() {
+        Ok(cfg) => {
+            let t = cfg
+                .ui_prefs
+                .get("theme")
+                .and_then(|v| v.as_str())
+                .unwrap_or(default_theme)
+                .to_string();
+            (t, cfg.default_options.output_dir.clone())
+        }
+        Err(_) => return None,
+    };
+    let (active_count, queued_count) = state.queue.try_counts()?;
+    let engine_ready = state.engine_ready_cached.load(Ordering::Relaxed);
+    let is_visible = app
+        .get_webview_window("main")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+
+    Some(TrayMenuState {
+        theme,
+        engine_ready,
+        active_count,
+        queued_count,
+        is_visible,
+        is_compact: !CURRENT_WINDOW_IS_FULL.load(Ordering::Relaxed),
+        output_dir,
+    })
+}
+
+async fn build_tray_menu_state_async(app: &AppHandle) -> TrayMenuState {
+    let state = app.state::<AppState>();
+    let default_theme = if cfg!(target_os = "macos") {
+        "liquidglass"
+    } else {
+        "obsidian"
+    };
     let (theme, output_dir, overrides) = {
         let cfg = state.config.lock().await;
         let t = cfg
             .ui_prefs
             .get("theme")
             .and_then(|v| v.as_str())
-            .unwrap_or("obsidian")
+            .unwrap_or(default_theme)
             .to_string();
         (t, cfg.default_options.output_dir.clone(), cfg.engine_overrides.clone())
     };
@@ -267,6 +318,7 @@ async fn build_tray_state(app: &AppHandle) -> TrayMenuState {
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
     let engine_ready = resolve_all_paths(custom_dir.as_deref(), &state.managed_bin_dir).is_ok();
+    state.engine_ready_cached.store(engine_ready, Ordering::Relaxed);
     let q = state.queue.snapshot().await;
     let is_visible = app
         .get_webview_window("main")
@@ -357,7 +409,9 @@ async fn expand_collection_items(items: Vec<EnqueueRequest>) -> Result<Vec<Enque
 #[tauri::command]
 async fn get_engine_status(state: State<'_, AppState>) -> Result<EngineStatus, String> {
     let overrides = state.config.lock().await.engine_overrides.clone();
-    Ok(check_engine_status(&overrides, &state.managed_bin_dir).await)
+    let status = check_engine_status(&overrides, &state.managed_bin_dir).await;
+    state.engine_ready_cached.store(status.ready, Ordering::Relaxed);
+    Ok(status)
 }
 
 #[tauri::command]
@@ -368,6 +422,7 @@ async fn install_engine(
 ) -> Result<EngineStatus, String> {
     let overrides = state.config.lock().await.engine_overrides.clone();
     let status = install_engine_components(&app, &state.managed_bin_dir, &components, &overrides).await?;
+    state.engine_ready_cached.store(status.ready, Ordering::Relaxed);
     let _ = app.emit("engine-status-changed", &status);
     Ok(status)
 }
@@ -513,6 +568,7 @@ async fn save_engine_overrides(
     }
     state.queue.update_engine_overrides(overrides.clone()).await;
     let status = check_engine_status(&overrides, &state.managed_bin_dir).await;
+    state.engine_ready_cached.store(status.ready, Ordering::Relaxed);
     let _ = app.emit("engine-status-changed", &status);
     Ok(status)
 }
@@ -643,6 +699,7 @@ async fn set_window_size(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    cancel_pending_layout_save();
     apply_window_mode_resize(
         &window,
         width,
@@ -653,9 +710,15 @@ async fn set_window_size(
         resizable,
         is_full,
     )?;
-    let mut cfg = state.config.lock().await;
-    capture_current_window_bounds(&window, &mut cfg.window_layout);
-    save_config_disk(&state.config_path, &cfg);
+    let snap = snapshot_window_bounds(&window);
+    {
+        let mut cfg = state.config.lock().await;
+        if let Some(ref s) = snap {
+            apply_window_bounds(s, &mut cfg.window_layout);
+        }
+        cfg.window_layout.mode = Some(if is_full { "full" } else { "compact" }.to_string());
+        save_config_disk(&state.config_path, &cfg);
+    }
     Ok(())
 }
 
@@ -665,6 +728,7 @@ async fn resize_compact_window(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    cancel_pending_layout_save();
     let clamped_w = width.clamp(COMPACT_MIN_W, COMPACT_MAX_W);
     let clamped_h = (clamped_w / COMPACT_ASPECT).round();
     window
@@ -673,9 +737,14 @@ async fn resize_compact_window(
             height: clamped_h,
         }))
         .map_err(|e| format!("Compact resize failed: {e}"))?;
-    let mut cfg = state.config.lock().await;
-    capture_current_window_bounds(&window, &mut cfg.window_layout);
-    save_config_disk(&state.config_path, &cfg);
+    let snap = snapshot_window_bounds(&window);
+    {
+        let mut cfg = state.config.lock().await;
+        if let Some(ref s) = snap {
+            apply_window_bounds(s, &mut cfg.window_layout);
+        }
+        save_config_disk(&state.config_path, &cfg);
+    }
     Ok(())
 }
 
@@ -731,38 +800,69 @@ fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+/// Flush window bounds off-lock, pause/terminate all active download child processes,
+/// persist `config.json` atomically, and exit cleanly via `app.exit(0)` so the hidden
+/// `tray-menu` window can never keep the process alive headless.
+async fn finish_quit(app: AppHandle) {
+    cancel_pending_layout_save();
+    let snap = app
+        .get_webview_window("main")
+        .and_then(|win| snapshot_window_bounds(&win));
+    let state = app.state::<AppState>();
+    let _ = state.queue.pause_all(&app).await;
+    {
+        let mut cfg = state.config.lock().await;
+        if let Some(ref s) = snap {
+            apply_window_bounds(s, &mut cfg.window_layout);
+        }
+        save_config_disk(&state.config_path, &cfg);
+    }
+    if let Some(tw) = app.get_webview_window("tray-menu") {
+        let _ = tw.hide();
+    }
+    app.exit(0);
+}
+
 #[tauri::command]
 async fn install_app_update(
     portable_url: String,
     setup_url: String,
     fallback_url: String,
     app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    let _ = state.queue.pause_all(&app).await;
-    if let Some(win) = app.get_webview_window("main") {
-        let mut cfg = state.config.lock().await;
-        capture_current_window_bounds(&win, &mut cfg.window_layout);
-        save_config_disk(&state.config_path, &cfg);
-    }
-    updater::install_app_update_inner(portable_url, setup_url, fallback_url, app, || {}).await
+) -> Result<String, String> {
+    let app_for_exit = app.clone();
+    let outcome = updater::install_app_update_inner(
+        portable_url,
+        setup_url,
+        fallback_url,
+        app,
+        move || async move {
+            cancel_pending_layout_save();
+            let snap = app_for_exit
+                .get_webview_window("main")
+                .and_then(|win| snapshot_window_bounds(&win));
+            let state = app_for_exit.state::<AppState>();
+            let _ = state.queue.pause_all(&app_for_exit).await;
+            let mut cfg = state.config.lock().await;
+            if let Some(ref s) = snap {
+                apply_window_bounds(s, &mut cfg.window_layout);
+            }
+            save_config_disk(&state.config_path, &cfg);
+        },
+    )
+    .await?;
+    Ok(outcome.to_string())
 }
 
 #[tauri::command]
-async fn quit_app(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let _ = state.queue.pause_all(&app).await;
-    if let Some(win) = app.get_webview_window("main") {
-        let mut cfg = state.config.lock().await;
-        capture_current_window_bounds(&win, &mut cfg.window_layout);
-        save_config_disk(&state.config_path, &cfg);
-    }
-    app.exit(0);
+async fn quit_app(app: AppHandle) -> Result<(), String> {
+    finish_quit(app).await;
     Ok(())
 }
 
 #[tauri::command]
 async fn get_tray_menu_state(app: AppHandle) -> Result<TrayMenuState, String> {
-    Ok(build_tray_state(&app).await)
+    Ok(build_tray_menu_state_async(&app).await)
 }
 
 #[tauri::command]
@@ -810,8 +910,7 @@ async fn tray_menu_action(
             let _ = open_path_in_os(&dir, false);
         }
         "quit" => {
-            let _ = state.queue.pause_all(&app).await;
-            app.exit(0);
+            finish_quit(app).await;
         }
         _ => {}
     }
@@ -941,11 +1040,22 @@ pub fn run() {
             );
             queue.spawn_background_loops(app.handle().clone());
 
+            let initial_custom_dir = persisted
+                .engine_overrides
+                .custom_bin_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from);
+            let initial_engine_ready =
+                resolve_all_paths(initial_custom_dir.as_deref(), &managed_bin_dir).is_ok();
+
             app.manage(AppState {
                 config: Arc::new(Mutex::new(persisted)),
                 config_path,
                 managed_bin_dir,
                 queue,
+                engine_ready_cached: AtomicBool::new(initial_engine_ready),
             });
 
             if let Some(window) = app.get_webview_window("main") {
@@ -1052,15 +1162,21 @@ pub fn run() {
                         position,
                         ..
                     } => {
-                        let app_h = tray.app_handle().clone();
-                        tauri::async_runtime::spawn(async move {
-                            let Some(tw) = ensure_tray_menu_window(&app_h) else {
-                                return;
-                            };
-                            let st = build_tray_state(&app_h).await;
-                            let _ = tw.emit("tray-menu-state", st);
+                        let app_h = tray.app_handle();
+                        if let Some(tw) = ensure_tray_menu_window(app_h) {
+                            if let Some(st) = build_tray_menu_state_nonblocking(app_h) {
+                                let _ = tw.emit("tray-menu-state", st);
+                            } else {
+                                // Mutex momentarily contended on GUI thread; push authoritative state asynchronously
+                                let app_c = app_h.clone();
+                                let tw_c = tw.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    let st = build_tray_menu_state_async(&app_c).await;
+                                    let _ = tw_c.emit("tray-menu-state", st);
+                                });
+                            }
                             position_and_show_tray_menu(&tw, position);
-                        });
+                        }
                     }
                     _ => {}
                 });
@@ -1105,33 +1221,66 @@ pub fn run() {
                     }
                 }
                 tauri::WindowEvent::CloseRequested { api, .. } => {
+                    // Never allow the main window to close on its own while the hidden `tray-menu`
+                    // window exists, and never call `blocking_lock()` on the GUI thread.
+                    api.prevent_close();
+                    let app = window.app_handle().clone();
                     let state = window.state::<AppState>();
                     let pref_key = close_action_pref_key();
-                    let close_action = {
-                        let mut cfg = state.config.blocking_lock();
-                        if let Some(wv) = window.app_handle().get_webview_window("main") {
-                            capture_current_window_bounds(&wv, &mut cfg.window_layout);
-                        }
-                        save_config_disk(&state.config_path, &cfg);
-                        cfg.ui_prefs
-                            .get(pref_key)
-                            .and_then(|v| v.as_str())
-                            .map(str::to_string)
-                    };
+                    // Read geometry off-lock first while directly on the GUI thread.
+                    let snap = app
+                        .get_webview_window("main")
+                        .and_then(|wv| snapshot_window_bounds(&wv));
 
-                    match close_action.as_deref() {
-                        Some("tray") => {
-                            api.prevent_close();
-                            hide_main_window_to_tray(window.app_handle());
+                    match state.config.try_lock() {
+                        Ok(mut cfg) => {
+                            if let Some(ref s) = snap {
+                                apply_window_bounds(s, &mut cfg.window_layout);
+                            }
+                            save_config_disk(&state.config_path, &cfg);
+                            let close_action = cfg
+                                .ui_prefs
+                                .get(pref_key)
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string);
+                            drop(cfg);
+
+                            match close_action.as_deref() {
+                                Some("tray") => hide_main_window_to_tray(&app),
+                                Some("quit") => {
+                                    tauri::async_runtime::spawn(finish_quit(app));
+                                }
+                                _ => {
+                                    let _ = window.emit("request-close-prompt", ());
+                                }
+                            }
                         }
-                        Some("quit") => {
-                            // Let window close cleanly
+                        Err(_) => {
+                            // Config mutex was momentarily contended; resolve off the GUI thread cleanly.
+                            let win_clone = window.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let close_action = {
+                                    let st = app.state::<AppState>();
+                                    let mut cfg = st.config.lock().await;
+                                    if let Some(ref s) = snap {
+                                        apply_window_bounds(s, &mut cfg.window_layout);
+                                    }
+                                    save_config_disk(&st.config_path, &cfg);
+                                    cfg.ui_prefs
+                                        .get(pref_key)
+                                        .and_then(|v| v.as_str())
+                                        .map(str::to_string)
+                                };
+                                match close_action.as_deref() {
+                                    Some("tray") => hide_main_window_to_tray(&app),
+                                    Some("quit") => finish_quit(app).await,
+                                    _ => {
+                                        let _ = win_clone.emit("request-close-prompt", ());
+                                    }
+                                }
+                            });
                         }
-                        _ => {
-                            api.prevent_close();
-                            let _ = window.emit("request-close-prompt", ());
-                        }
-                    }
+                    };
                 }
                 _ => {}
             }

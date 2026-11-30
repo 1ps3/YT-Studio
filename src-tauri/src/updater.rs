@@ -1,6 +1,7 @@
 // Cross-Platform Auto-Updater for YT Studio (macOS .dmg, Windows Portable/NSIS, Linux)
 // Adapted from design-system/updater/updater.rs.
 
+use std::future::Future;
 use std::time::Duration;
 use tauri::AppHandle;
 
@@ -15,15 +16,19 @@ fn is_allowed_download_url(url: &str) -> bool {
     url.starts_with(&repo_prefix) || url.starts_with("https://objects.githubusercontent.com/")
 }
 
-pub async fn install_app_update_inner<F>(
+/// Downloads and applies a release update.
+/// Returns `Ok("restarting")` when a native updater/installer was launched and the app is exiting,
+/// or `Ok("browser")` when it fell back to opening the GitHub Release URL in the browser.
+pub async fn install_app_update_inner<F, Fut>(
     portable_url: String,
     setup_url: String,
     fallback_url: String,
     app: AppHandle,
     before_exit: F,
-) -> Result<(), String>
+) -> Result<&'static str, String>
 where
-    F: FnOnce(),
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = ()>,
 {
     #[cfg(target_os = "windows")]
     {
@@ -74,7 +79,7 @@ where
                 return Err("Downloaded file is not a valid Windows executable".into());
             }
 
-            before_exit();
+            before_exit().await;
 
             let cur_clean = cur_exe
                 .to_string_lossy()
@@ -103,7 +108,7 @@ where
 
             tokio::time::sleep(Duration::from_millis(80)).await;
             app.exit(0);
-            return Ok(());
+            return Ok("restarting");
         }
 
         // Installed copy (Program Files): download & launch the NSIS installer directly
@@ -130,15 +135,16 @@ where
             .map_err(|e| format!("download failed: {e}"))?;
 
             if dl.success() && tmp_setup.exists() {
-                before_exit();
+                before_exit().await;
                 let _ = std::process::Command::new(&tmp_setup).spawn();
                 tokio::time::sleep(Duration::from_millis(80)).await;
                 app.exit(0);
-                return Ok(());
+                return Ok("restarting");
             }
         }
 
-        open_external_url(fallback_url).await
+        open_external_url(fallback_url).await?;
+        Ok("browser")
     }
 
     #[cfg(target_os = "macos")]
@@ -147,7 +153,8 @@ where
         if !is_allowed_download_url(&fallback_url)
             || !fallback_url.to_ascii_lowercase().ends_with(".dmg")
         {
-            return open_external_url(fallback_url).await;
+            open_external_url(fallback_url).await?;
+            return Ok("browser");
         }
 
         let cur_exe = std::env::current_exe().map_err(|e| format!("current_exe failed: {e}"))?;
@@ -156,7 +163,8 @@ where
             .find(|p| p.extension().and_then(|e| e.to_str()) == Some("app"))
             .map(|p| p.to_path_buf());
         let Some(app_bundle) = app_bundle else {
-            return open_external_url(fallback_url).await;
+            open_external_url(fallback_url).await?;
+            return Ok("browser");
         };
 
         let tmp_dmg = std::env::temp_dir().join(format!("{APP_SLUG}-update.dmg"));
@@ -173,10 +181,11 @@ where
 
         if !dl.success() || std::fs::metadata(&tmp_dmg).map(|m| m.len()).unwrap_or(0) < 500_000 {
             let _ = std::fs::remove_file(&tmp_dmg);
-            return open_external_url(fallback_url).await;
+            open_external_url(fallback_url).await?;
+            return Ok("browser");
         }
 
-        before_exit();
+        before_exit().await;
 
         let mnt_dir = std::env::temp_dir().join(format!("{APP_SLUG}-update-mnt"));
         let script_path = std::env::temp_dir().join(format!("{APP_SLUG}-updater.sh"));
@@ -239,13 +248,14 @@ where
 
         tokio::time::sleep(Duration::from_millis(120)).await;
         app.exit(0);
-        Ok(())
+        Ok("restarting")
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         let _ = (portable_url, setup_url, app, before_exit);
-        open_external_url(fallback_url).await
+        open_external_url(fallback_url).await?;
+        Ok("browser")
     }
 }
 

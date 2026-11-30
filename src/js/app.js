@@ -183,7 +183,7 @@ const actions = {
     invoke("resize_compact_window", { width }).catch(() => {});
   },
   async checkForUpdates(silent = false) {
-    const ver = store.appVersion || (await invoke("get_app_version").catch(() => "0.1.7"));
+    const ver = store.appVersion || (await invoke("get_app_version").catch(() => "0.1.8"));
     store.appVersion = ver;
     const res = await checkForGithubUpdate(ver, { isMac: isMacOS });
     store.updateInfo = res;
@@ -204,11 +204,17 @@ const actions = {
     toast(`Downloading YT Studio v${store.updateInfo.latestVersion}...`);
     updatePill.disabled = true;
     updatePill.textContent = "UPDATING...";
-    const ok = await triggerAppUpdate(store.updateInfo, invoke);
-    if (!ok) {
+    const outcome = await triggerAppUpdate(store.updateInfo, invoke);
+    if (outcome === "restarting") {
+      updatePill.textContent = "RESTARTING...";
+      toast(`Installing v${store.updateInfo.latestVersion} — restarting...`);
+    } else {
       updatePill.disabled = false;
       updatePill.textContent = `UPDATE v${store.updateInfo.latestVersion}`;
-      toast("Opened GitHub release in browser", true);
+      toast(
+        outcome === "browser" ? "Opened GitHub release in browser" : "Update failed",
+        outcome !== "browser"
+      );
     }
   },
 };
@@ -582,7 +588,7 @@ store.hydrate().then(async () => {
   isPinnedCompact = store.getUiPref("pinnedCompact", true) !== false;
   btnPin.classList.toggle("active", isPinnedFull);
   btnPinCompact.classList.toggle("active", isPinnedCompact);
-  store.appVersion = await invoke("get_app_version").catch(() => "0.1.7");
+  store.appVersion = await invoke("get_app_version").catch(() => "0.1.8");
   store.emit("update", store.updateInfo);
   syncMaximizeBtn();
   setTimeout(() => actions.checkForUpdates(true), 4000);

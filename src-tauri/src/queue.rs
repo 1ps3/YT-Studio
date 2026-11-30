@@ -302,6 +302,21 @@ impl QueueManager {
         Self::build_snapshot(&guard)
     }
 
+    /// Non-blocking active/queued count query for GUI-thread tray menu clicks.
+    pub fn try_counts(&self) -> Option<(usize, usize)> {
+        let guard = self.inner.try_lock().ok()?;
+        let mut active = 0usize;
+        let mut queued = 0usize;
+        for j in &guard.jobs {
+            if j.status.is_active() {
+                active += 1;
+            } else if j.status == JobStatus::Queued {
+                queued += 1;
+            }
+        }
+        Some((active, queued))
+    }
+
     pub async fn history(&self) -> Vec<HistoryEntry> {
         let guard = self.inner.lock().await;
         guard.history.clone()

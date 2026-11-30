@@ -129,19 +129,20 @@ export async function checkForGithubUpdate(currentVersion, opts = {}) {
 }
 
 export async function triggerAppUpdate(updateResult, invokeFn = window.__TAURI__?.core?.invoke) {
-  if (!invokeFn || !updateResult) return false;
+  if (!invokeFn || !updateResult) return "error";
   try {
-    await invokeFn("install_app_update", {
+    const outcome = await invokeFn("install_app_update", {
       portableUrl: updateResult.portableUrl || "",
       setupUrl: updateResult.setupUrl || "",
       fallbackUrl: updateResult.downloadUrl || updateResult.releaseUrl || "",
     });
-    return true;
+    return outcome === "restarting" ? "restarting" : "browser";
   } catch {
     const url = updateResult.downloadUrl || updateResult.releaseUrl;
     if (url) {
       await invokeFn("open_external_url", { url }).catch(() => {});
+      return "browser";
     }
-    return false;
+    return "error";
   }
 }
