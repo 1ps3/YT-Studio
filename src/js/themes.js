@@ -1,4 +1,4 @@
-// Studio Theme & Surface Registry (Matching iD Interface 9-Theme System)
+// Studio Theme & Surface Registry (Matching iD Interface 9-Theme System + macOS Liquid Glass)
 
 export const THEMES = [
   {
@@ -58,16 +58,65 @@ export const THEMES = [
   },
 ];
 
-export const COMPACT_LED_MODES = [
-  { id: "white", label: "HARDWARE WHITE" },
-  { id: "tinted", label: "STUDIO TINT" },
-  { id: "mono", label: "PURE MONO" },
-];
-
 const colorSchemeQuery =
   typeof window !== "undefined" && window.matchMedia
     ? window.matchMedia("(prefers-color-scheme: light)")
     : null;
+
+const reduceTransQuery =
+  typeof window !== "undefined" && window.matchMedia
+    ? window.matchMedia("(prefers-reduced-transparency: reduce)")
+    : null;
+
+const MAC_ACCENT_PALETTE = {
+  [-1]: { light: "#8e8e93", dark: "#98989d", fg: "#ffffff" }, // Graphite
+  0: { light: "#ff3b30", dark: "#ff453a", fg: "#ffffff" },    // Red
+  1: { light: "#ff9500", dark: "#ff9f0a", fg: "#ffffff" },    // Orange
+  2: { light: "#ffcc00", dark: "#ffd60a", fg: "#141821" },    // Yellow
+  3: { light: "#28cd41", dark: "#30d158", fg: "#ffffff" },    // Green
+  4: { light: "#007aff", dark: "#0a84ff", fg: "#ffffff" },    // Blue
+  5: { light: "#af52de", dark: "#bf5af2", fg: "#ffffff" },    // Purple
+  6: { light: "#ff2d55", dark: "#ff375f", fg: "#ffffff" },    // Pink
+};
+
+let currentMacAccentCode = null;
+let systemReduceTransparency = Boolean(reduceTransQuery && reduceTransQuery.matches);
+
+function applyMacAccentVars() {
+  const isLight = document.documentElement.dataset.glassScheme === "light";
+  const entry = MAC_ACCENT_PALETTE[currentMacAccentCode] || MAC_ACCENT_PALETTE[4];
+  const color = isLight ? entry.light : entry.dark;
+  document.documentElement.style.setProperty("--mac-accent", color);
+  document.documentElement.style.setProperty("--mac-accent-fg", entry.fg);
+}
+
+function syncGlassTintAttr() {
+  const effective =
+    systemReduceTransparency || Boolean(reduceTransQuery && reduceTransQuery.matches)
+      ? "tinted"
+      : "clear";
+  document.documentElement.dataset.glassTint = effective;
+}
+
+export async function refreshSystemAccent() {
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (!invoke) return;
+  try {
+    const app = await invoke("get_system_appearance");
+    if (app && typeof app === "object") {
+      currentMacAccentCode = typeof app.accent === "number" ? app.accent : null;
+      systemReduceTransparency = Boolean(app.reduceTransparency);
+    }
+    applyMacAccentVars();
+    syncGlassTintAttr();
+  } catch {
+    try {
+      const code = await invoke("get_system_accent");
+      currentMacAccentCode = typeof code === "number" ? code : null;
+      applyMacAccentVars();
+    } catch {}
+  }
+}
 
 function syncGlassColorScheme() {
   const isLight = Boolean(colorSchemeQuery && colorSchemeQuery.matches);
@@ -75,12 +124,27 @@ function syncGlassColorScheme() {
   const theme = document.documentElement.dataset.theme;
   document.documentElement.dataset.lightUi =
     theme === "daylight" || (theme === "liquidglass" && isLight) ? "true" : "false";
+  applyMacAccentVars();
+  syncGlassTintAttr();
+}
+
+if (reduceTransQuery) {
+  const onTransChange = () => syncGlassTintAttr();
+  if (reduceTransQuery.addEventListener) reduceTransQuery.addEventListener("change", onTransChange);
 }
 
 if (colorSchemeQuery) {
   syncGlassColorScheme();
   const onChange = () => syncGlassColorScheme();
   if (colorSchemeQuery.addEventListener) colorSchemeQuery.addEventListener("change", onChange);
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("focus", () => {
+    if (document.documentElement.dataset.platform === "macos") {
+      refreshSystemAccent();
+    }
+  });
 }
 
 export function getVisibleThemes(isMacOS = false) {
@@ -91,5 +155,8 @@ export function applyThemeToDocument(themeId) {
   const valid = THEMES.some((t) => t.id === themeId) ? themeId : "obsidian";
   document.documentElement.dataset.theme = valid;
   syncGlassColorScheme();
+  if (valid === "liquidglass") {
+    refreshSystemAccent();
+  }
   return valid;
 }

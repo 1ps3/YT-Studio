@@ -19,7 +19,7 @@ export function createSettingsView(container, store, actions) {
     const eng = store.engineStatus;
     const inst = store.engineInstallState;
     const o = store.options;
-    const curTheme = store.getUiPref("theme", "obsidian");
+    const curTheme = store.getUiPref("theme", isMacOS ? "liquidglass" : "obsidian");
     const closeAction = store.getUiPref(closePrefKey, "ask") || "ask";
     const hotkeysOn = store.getUiPref("hotkeysEnabled", true) !== false;
     const visibleThemes = getVisibleThemes(isMacOS);

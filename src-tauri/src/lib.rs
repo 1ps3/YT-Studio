@@ -637,12 +637,47 @@ async fn tray_menu_action(
     Ok(())
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SystemAppearance {
+    accent: Option<i32>,
+    reduce_transparency: bool,
+}
+
 #[tauri::command]
-async fn get_system_appearance() -> Result<serde_json::Value, String> {
-    Ok(serde_json::json!({
-        "accent": 4,
-        "reduceTransparency": false
-    }))
+fn get_system_appearance() -> SystemAppearance {
+    #[cfg(target_os = "macos")]
+    {
+        let accent = std::process::Command::new("defaults")
+            .args(["read", "-g", "AppleAccentColor"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<i32>().ok());
+        let reduce_transparency = std::process::Command::new("defaults")
+            .args(["read", "com.apple.universalaccess", "reduceTransparency"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
+            .unwrap_or(false);
+        return SystemAppearance {
+            accent,
+            reduce_transparency,
+        };
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        SystemAppearance {
+            accent: None,
+            reduce_transparency: false,
+        }
+    }
+}
+
+#[tauri::command]
+fn get_system_accent() -> Option<i32> {
+    get_system_appearance().accent
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -697,6 +732,7 @@ pub fn run() {
             hide_tray_menu,
             tray_menu_action,
             get_system_appearance,
+            get_system_accent,
         ])
         .setup(|app| {
             let cfg_dir = app.path().app_config_dir().ok();

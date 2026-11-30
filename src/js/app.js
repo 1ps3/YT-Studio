@@ -21,6 +21,7 @@ const FULL_SIZE = { width: 1260, height: 770, minWidth: 1180, minHeight: 720 };
 
 const isMacOS = /Mac|Macintosh|MacIntel/i.test(navigator.platform || navigator.userAgent || "");
 document.documentElement.dataset.platform = isMacOS ? "macos" : "windows";
+if (isMacOS) applyThemeToDocument("liquidglass");
 
 let isFullMode = true;
 let isPinnedFull = false;
@@ -513,7 +514,7 @@ listen("request-close-prompt", () => showCloseModal());
 
 // --- Boot Hydration ---
 store.hydrate().then(() => {
-  const theme = store.getUiPref("theme", "obsidian");
+  const theme = store.getUiPref("theme", isMacOS ? "liquidglass" : "obsidian");
   applyThemeToDocument(theme);
   isPinnedFull = Boolean(store.getUiPref("pinned", false));
   isPinnedCompact = store.getUiPref("pinnedCompact", true) !== false;
