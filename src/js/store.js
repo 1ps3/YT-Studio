@@ -69,6 +69,10 @@ export function formatEta(secs) {
   return formatDuration(secs);
 }
 
+export function isSoundCloudUrl(url) {
+  return /(?:^|\/\/)(?:m\.|on\.)?(?:soundcloud\.com|snd\.sc)\//i.test(String(url || "").trim());
+}
+
 export function extractUrls(text) {
   const out = [];
   const raw = String(text || "").replace(/(?<!^)(https?:\/\/)/gi, "\n$1");
@@ -219,6 +223,9 @@ class StudioStore {
   setUrlInput(val) {
     this.urlInput = String(val ?? "");
     const urls = extractUrls(this.urlInput);
+    if (urls.length > 0 && urls.every((u) => isSoundCloudUrl(u)) && this.options.style !== "audio_only") {
+      this.updateOptions({ style: "audio_only" });
+    }
     if (urls.length > 1 && this.inspected) {
       this.inspected = null;
       this.inspectError = null;

@@ -276,6 +276,8 @@ fn friendly_acodec(raw: &str) -> String {
         "Opus".to_string()
     } else if low.starts_with("mp4a") || low.contains("aac") {
         "AAC".to_string()
+    } else if low.contains("mp3") || low.contains("mp4a.6b") {
+        "MP3".to_string()
     } else if low.contains("ec-3") || low.contains("ac-3") {
         "Dolby".to_string()
     } else if low.contains("flac") {
@@ -285,6 +287,13 @@ fn friendly_acodec(raw: &str) -> String {
     } else {
         raw.split('.').next().unwrap_or(raw).to_ascii_uppercase()
     }
+}
+
+pub fn is_soundcloud_url(url: &str) -> bool {
+    let low = url.trim().to_ascii_lowercase();
+    low.contains("soundcloud.com/")
+        || low.contains("on.soundcloud.com/")
+        || low.contains("snd.sc/")
 }
 
 fn sanitize_template(template: &str, style: DownloadStyle) -> String {
@@ -391,7 +400,14 @@ pub fn build_download_args(
 
     apply_common_runtime_args(&mut args, engine, &opts.cookies_source);
 
-    let container = normalize_container(opts.style, &opts.container);
+    // SoundCloud is audio-only: automatically coerce VideoAudio/VideoOnly into AudioOnly
+    // so queuing a SoundCloud track never fails looking for a video stream.
+    let effective_style = if is_soundcloud_url(url) {
+        DownloadStyle::AudioOnly
+    } else {
+        opts.style
+    };
+    let container = normalize_container(effective_style, &opts.container);
     let h_filter = match opts.quality_preset.trim() {
         "" | "best" => String::new(),
         digits if digits.chars().all(|c| c.is_ascii_digit()) => format!("[height<={digits}]"),
@@ -403,7 +419,7 @@ pub fn build_download_args(
         .map(|f| format!("[fps<={f}]"))
         .unwrap_or_default();
 
-    match opts.style {
+    match effective_style {
         DownloadStyle::VideoAudio => {
             match opts.codec_profile {
                 CodecProfile::CustomStream => {
@@ -583,7 +599,7 @@ pub fn build_download_args(
     if opts.embed_metadata {
         args.push("--embed-metadata".to_string());
     }
-    if opts.embed_thumbnail && supports_embedded_thumbnail(opts.style, &container) {
+    if opts.embed_thumbnail && supports_embedded_thumbnail(effective_style, &container) {
         args.push("--embed-thumbnail".to_string());
     }
 
@@ -602,7 +618,7 @@ pub fn build_download_args(
     args.push("-P".to_string());
     args.push(out_dir);
     args.push("-o".to_string());
-    args.push(sanitize_template(&opts.filename_template, opts.style));
+    args.push(sanitize_template(&opts.filename_template, effective_style));
 
     // Guard against URLs starting with '-'
     args.push("--".to_string());
@@ -845,7 +861,11 @@ pub async fn inspect_url(
                 .unwrap_or("none")
                 .to_string();
             let has_video = !vcodec.is_empty() && vcodec != "none";
-            let has_audio = !acodec.is_empty() && acodec != "none";
+            let ext_is_audio = matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "mp3" | "opus" | "m4a" | "aac" | "ogg" | "flac" | "wav"
+            );
+            let has_audio = (!acodec.is_empty() && acodec != "none") || (!has_video && ext_is_audio);
             if !has_video && !has_audio {
                 continue;
             }
@@ -909,11 +929,16 @@ pub async fn inspect_url(
                     .get("language")
                     .and_then(|v| v.as_str())
                     .map(str::to_string);
+                let effective_acodec = if acodec.is_empty() || acodec == "none" {
+                    ext.clone()
+                } else {
+                    acodec
+                };
                 audio_streams.push(AudioStreamInfo {
                     format_id,
                     ext,
-                    codec_label: friendly_acodec(&acodec),
-                    acodec,
+                    codec_label: friendly_acodec(&effective_acodec),
+                    acodec: effective_acodec,
                     abr,
                     asr,
                     audio_channels,
@@ -1142,6 +1167,25 @@ mod tests {
         assert!(args.contains(&"chrome".to_string()));
         assert!(args.contains(&"-r".to_string()));
         assert!(args.contains(&"15M".to_string()));
+    }
+
+    #[test]
+    fn coerces_soundcloud_url_to_audio_only_mp3() {
+        let mut opts = DownloadOptions::default();
+        opts.style = DownloadStyle::VideoAudio;
+        opts.container = "mp4".to_string();
+        opts.audio_bitrate = "320K".to_string();
+        opts.embed_thumbnail = true;
+        opts.embed_metadata = true;
+
+        let args = build_download_args("https://soundcloud.com/artist/track-name", &opts, &mock_engine());
+        assert!(args.contains(&"-x".to_string()));
+        let fmt_idx = args.iter().position(|a| a == "--audio-format").unwrap();
+        assert_eq!(args[fmt_idx + 1], "mp3");
+        assert!(args.contains(&"--embed-thumbnail".to_string()));
+        let o_idx = args.iter().position(|a| a == "-o").unwrap();
+        assert_eq!(args[o_idx + 1], "%(title)s.%(ext)s");
+        assert!(!args.iter().any(|a| a.contains("bestvideo")));
     }
 
     #[test]
