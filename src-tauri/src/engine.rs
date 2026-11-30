@@ -88,7 +88,37 @@ pub fn ffmpeg_release_url() -> Option<&'static str> {
     {
         Some("https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip")
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        Some("https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/snapshot/ffmpeg.zip")
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        Some("https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.zip")
+    }
+    #[cfg(not(any(
+        target_os = "windows",
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "x86_64"),
+    )))]
+    {
+        None
+    }
+}
+
+pub fn ffprobe_separate_release_url() -> Option<&'static str> {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        Some("https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/snapshot/ffprobe.zip")
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        Some("https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffprobe.zip")
+    }
+    #[cfg(not(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "x86_64"),
+    )))]
     {
         None
     }
@@ -202,7 +232,7 @@ async fn probe_version(path: &Path, args: &[&str]) -> Option<String> {
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
-    let out = tokio::time::timeout(Duration::from_secs(6), cmd.output())
+    let out = tokio::time::timeout(Duration::from_secs(15), cmd.output())
         .await
         .ok()?
         .ok()?;
@@ -404,7 +434,15 @@ fn atomic_replace(tmp_path: &Path, final_path: &Path) -> Result<(), String> {
         let _ = std::fs::remove_file(final_path);
     }
     std::fs::rename(tmp_path, final_path)
-        .map_err(|e| format!("Failed moving {} into place: {e}", final_path.display()))
+        .map_err(|e| format!("Failed moving {} into place: {e}", final_path.display()))?;
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("xattr")
+            .args(["-d", "com.apple.quarantine"])
+            .arg(final_path)
+            .output();
+    }
+    Ok(())
 }
 
 fn extract_binaries_from_zip(
@@ -497,7 +535,13 @@ pub async fn install_engine_components(
     if want_ffmpeg {
         if let Some(url) = ffmpeg_release_url() {
             let zip_tmp = managed_dir.join(".ffmpeg.zip.tmp");
-            download_to_file(app, &client, url, &zip_tmp, "ffmpeg", "FFmpeg + FFprobe").await?;
+            let separate_probe = ffprobe_separate_release_url();
+            let dl_label = if separate_probe.is_some() {
+                "FFmpeg"
+            } else {
+                "FFmpeg + FFprobe"
+            };
+            download_to_file(app, &client, url, &zip_tmp, "ffmpeg", dl_label).await?;
             emit_progress(
                 app,
                 EngineInstallProgress {
@@ -506,12 +550,16 @@ pub async fn install_engine_components(
                     downloaded_bytes: 0,
                     total_bytes: None,
                     percent: 100.0,
-                    message: "Extracting ffmpeg & ffprobe...".to_string(),
+                    message: format!("Extracting {dl_label}..."),
                 },
             );
             let managed_owned = managed_dir.to_path_buf();
             let zip_owned = zip_tmp.clone();
-            let wanted = vec![bin_filename("ffmpeg"), bin_filename("ffprobe")];
+            let wanted = if separate_probe.is_some() {
+                vec![bin_filename("ffmpeg")]
+            } else {
+                vec![bin_filename("ffmpeg"), bin_filename("ffprobe")]
+            };
             let res = tokio::task::spawn_blocking(move || {
                 extract_binaries_from_zip(&zip_owned, &managed_owned, &wanted)
             })
@@ -519,6 +567,33 @@ pub async fn install_engine_components(
             .map_err(|e| format!("Extraction task failed: {e}"))?;
             let _ = tokio::fs::remove_file(&zip_tmp).await;
             res?;
+
+            if let Some(probe_url) = separate_probe {
+                let probe_zip = managed_dir.join(".ffprobe.zip.tmp");
+                download_to_file(app, &client, probe_url, &probe_zip, "ffprobe", "FFprobe").await?;
+                emit_progress(
+                    app,
+                    EngineInstallProgress {
+                        component: "ffprobe".to_string(),
+                        stage: "extracting".to_string(),
+                        downloaded_bytes: 0,
+                        total_bytes: None,
+                        percent: 100.0,
+                        message: "Extracting FFprobe...".to_string(),
+                    },
+                );
+                let managed_owned = managed_dir.to_path_buf();
+                let zip_owned = probe_zip.clone();
+                let wanted = vec![bin_filename("ffprobe")];
+                let res = tokio::task::spawn_blocking(move || {
+                    extract_binaries_from_zip(&zip_owned, &managed_owned, &wanted)
+                })
+                .await
+                .map_err(|e| format!("Extraction task failed: {e}"))?;
+                let _ = tokio::fs::remove_file(&probe_zip).await;
+                res?;
+            }
+
             emit_progress(
                 app,
                 EngineInstallProgress {
@@ -541,7 +616,7 @@ pub async fn install_engine_components(
                         downloaded_bytes: 0,
                         total_bytes: None,
                         percent: 0.0,
-                        message: "On macOS/Linux, install ffmpeg via Homebrew: brew install ffmpeg".to_string(),
+                        message: "Install ffmpeg via your package manager (e.g. brew install ffmpeg)".to_string(),
                     },
                 );
             }
@@ -621,7 +696,10 @@ mod tests {
     fn release_urls_are_valid_https() {
         assert!(ytdlp_release_url().starts_with("https://github.com/yt-dlp/yt-dlp/"));
         if let Some(u) = ffmpeg_release_url() {
-            assert!(u.starts_with("https://github.com/yt-dlp/FFmpeg-Builds/"));
+            assert!(u.starts_with("https://"));
+        }
+        if let Some(u) = ffprobe_separate_release_url() {
+            assert!(u.starts_with("https://"));
         }
         if let Some(u) = deno_release_url() {
             assert!(u.starts_with("https://github.com/denoland/deno/"));
