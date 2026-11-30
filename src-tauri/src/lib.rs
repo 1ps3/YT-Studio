@@ -1,0 +1,924 @@
+mod engine;
+mod queue;
+mod window_frame;
+mod ytdlp;
+
+use engine::{
+    check_engine_status, install_engine_components, resolve_all_paths, EngineOverrides,
+    EngineStatus,
+};
+use queue::{EnqueueRequest, HistoryEntry, QueueManager, QueueSnapshot};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, Size, State};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_dialog::DialogExt;
+use tokio::sync::Mutex;
+use window_frame::{
+    apply_window_mode_resize, capture_current_window_bounds, emit_window_state_if_changed,
+    ensure_tray_menu_window, now_epoch_ms, position_and_show_tray_menu, query_window_state,
+    set_window_rect_atomic, show_main_window, validate_window_position, SavedWindowLayout,
+    WindowFrameState, COMPACT_ASPECT, COMPACT_DEFAULT_W, COMPACT_MAX_W, COMPACT_MIN_W, FULL_MIN_H,
+    FULL_MIN_W, CURRENT_WINDOW_IS_FULL, LAST_TRAY_BLUR_MS, WINDOW_LAYOUT_READY,
+};
+use ytdlp::{inspect_url, CookiesSource, DownloadOptions, InspectedMedia};
+
+#[cfg(target_os = "windows")]
+use engine::CREATE_NO_WINDOW;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PersistedConfig {
+    pub default_options: DownloadOptions,
+    pub engine_overrides: EngineOverrides,
+    pub max_concurrent: usize,
+    pub ui_prefs: serde_json::Value,
+    pub window_layout: SavedWindowLayout,
+}
+
+impl Default for PersistedConfig {
+    fn default() -> Self {
+        Self {
+            default_options: DownloadOptions::default(),
+            engine_overrides: EngineOverrides::default(),
+            max_concurrent: 2,
+            ui_prefs: serde_json::json!({}),
+            window_layout: SavedWindowLayout::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TrayMenuState {
+    theme: String,
+    engine_ready: bool,
+    active_count: usize,
+    queued_count: usize,
+    is_visible: bool,
+    is_compact: bool,
+    output_dir: String,
+}
+
+struct AppState {
+    config: Arc<Mutex<PersistedConfig>>,
+    config_path: Option<PathBuf>,
+    managed_bin_dir: PathBuf,
+    queue: QueueManager,
+}
+
+fn load_config(path: &Option<PathBuf>) -> PersistedConfig {
+    let Some(p) = path else {
+        return PersistedConfig::default();
+    };
+    std::fs::read_to_string(p)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_config_disk(path: &Option<PathBuf>, cfg: &PersistedConfig) {
+    let Some(p) = path else { return };
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(cfg) {
+        let _ = std::fs::write(p, json);
+    }
+}
+
+fn close_action_pref_key() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "closeActionMac"
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "closeActionWin"
+    }
+}
+
+fn open_path_in_os(path: &str, reveal: bool) -> Result<(), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Empty path.".to_string());
+    }
+    let p = PathBuf::from(trimmed);
+    if !p.exists() {
+        return Err(format!("Path does not exist: {trimmed}"));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        if reveal && p.is_file() {
+            std::process::Command::new("explorer")
+                .args(["/select,", trimmed])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| format!("Failed opening Explorer: {e}"))?;
+        } else {
+            std::process::Command::new("cmd")
+                .args(["/C", "start", "", trimmed])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| format!("Failed opening file: {e}"))?;
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = std::process::Command::new("open");
+        if reveal && p.is_file() {
+            cmd.arg("-R");
+        }
+        cmd.arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed opening path: {e}"))?;
+    }
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        let target = if reveal && p.is_file() {
+            p.parent()
+                .map(|d| d.to_string_lossy().to_string())
+                .unwrap_or_else(|| trimmed.to_string())
+        } else {
+            trimmed.to_string()
+        };
+        std::process::Command::new("xdg-open")
+            .arg(target)
+            .spawn()
+            .map_err(|e| format!("Failed opening path: {e}"))?;
+    }
+
+    Ok(())
+}
+
+async fn build_tray_state(app: &AppHandle) -> TrayMenuState {
+    let state = app.state::<AppState>();
+    let (theme, output_dir, overrides) = {
+        let cfg = state.config.lock().await;
+        let t = cfg
+            .ui_prefs
+            .get("theme")
+            .and_then(|v| v.as_str())
+            .unwrap_or("obsidian")
+            .to_string();
+        (t, cfg.default_options.output_dir.clone(), cfg.engine_overrides.clone())
+    };
+    let custom_dir = overrides
+        .custom_bin_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let engine_ready = resolve_all_paths(custom_dir.as_deref(), &state.managed_bin_dir).is_ok();
+    let q = state.queue.snapshot().await;
+    let is_visible = app
+        .get_webview_window("main")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+
+    TrayMenuState {
+        theme,
+        engine_ready,
+        active_count: q.active_count,
+        queued_count: q.queued_count,
+        is_visible,
+        is_compact: !CURRENT_WINDOW_IS_FULL.load(Ordering::Relaxed),
+        output_dir,
+    }
+}
+
+fn extract_urls_from_text(text: &str) -> Vec<String> {
+    let mut urls = Vec::new();
+    for token in text.split_whitespace() {
+        let cleaned = token.trim_matches(|c: char| matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | ','));
+        if cleaned.starts_with("http://") || cleaned.starts_with("https://") {
+            if !urls.iter().any(|u| u == cleaned) {
+                urls.push(cleaned.to_string());
+            }
+        }
+    }
+    urls
+}
+
+// =========================
+// TAURI COMMANDS
+// =========================
+
+#[tauri::command]
+async fn get_engine_status(state: State<'_, AppState>) -> Result<EngineStatus, String> {
+    let overrides = state.config.lock().await.engine_overrides.clone();
+    Ok(check_engine_status(&overrides, &state.managed_bin_dir).await)
+}
+
+#[tauri::command]
+async fn install_engine(
+    components: Vec<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<EngineStatus, String> {
+    let overrides = state.config.lock().await.engine_overrides.clone();
+    let status = install_engine_components(&app, &state.managed_bin_dir, &components, &overrides).await?;
+    let _ = app.emit("engine-status-changed", &status);
+    Ok(status)
+}
+
+#[tauri::command]
+async fn inspect_media(
+    url: String,
+    cookies_source: CookiesSource,
+    state: State<'_, AppState>,
+) -> Result<InspectedMedia, String> {
+    let overrides = state.config.lock().await.engine_overrides.clone();
+    let custom_dir = overrides
+        .custom_bin_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let paths = resolve_all_paths(custom_dir.as_deref(), &state.managed_bin_dir)?;
+    inspect_url(&url, &cookies_source, &paths).await
+}
+
+#[tauri::command]
+async fn enqueue_downloads(
+    items: Vec<EnqueueRequest>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<QueueSnapshot, String> {
+    Ok(state.queue.enqueue(&app, items).await)
+}
+
+#[tauri::command]
+async fn get_queue_state(state: State<'_, AppState>) -> Result<QueueSnapshot, String> {
+    Ok(state.queue.snapshot().await)
+}
+
+#[tauri::command]
+async fn pause_job(id: String, app: AppHandle, state: State<'_, AppState>) -> Result<QueueSnapshot, String> {
+    Ok(state.queue.pause_job(&app, &id).await)
+}
+
+#[tauri::command]
+async fn pause_all_jobs(app: AppHandle, state: State<'_, AppState>) -> Result<QueueSnapshot, String> {
+    Ok(state.queue.pause_all(&app).await)
+}
+
+#[tauri::command]
+async fn resume_job(id: String, app: AppHandle, state: State<'_, AppState>) -> Result<QueueSnapshot, String> {
+    Ok(state.queue.resume_job(&app, &id).await)
+}
+
+#[tauri::command]
+async fn resume_all_jobs(app: AppHandle, state: State<'_, AppState>) -> Result<QueueSnapshot, String> {
+    Ok(state.queue.resume_all(&app).await)
+}
+
+#[tauri::command]
+async fn cancel_job(id: String, app: AppHandle, state: State<'_, AppState>) -> Result<QueueSnapshot, String> {
+    Ok(state.queue.cancel_job(&app, &id).await)
+}
+
+#[tauri::command]
+async fn remove_job(id: String, app: AppHandle, state: State<'_, AppState>) -> Result<QueueSnapshot, String> {
+    Ok(state.queue.remove_job(&app, &id).await)
+}
+
+#[tauri::command]
+async fn clear_finished_jobs(app: AppHandle, state: State<'_, AppState>) -> Result<QueueSnapshot, String> {
+    Ok(state.queue.clear_finished(&app).await)
+}
+
+#[tauri::command]
+async fn set_max_concurrent(
+    max_concurrent: usize,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<QueueSnapshot, String> {
+    {
+        let mut cfg = state.config.lock().await;
+        cfg.max_concurrent = max_concurrent.clamp(1, 4);
+        save_config_disk(&state.config_path, &cfg);
+    }
+    Ok(state.queue.set_max_concurrent(&app, max_concurrent).await)
+}
+
+#[tauri::command]
+async fn get_history(state: State<'_, AppState>) -> Result<Vec<HistoryEntry>, String> {
+    Ok(state.queue.history().await)
+}
+
+#[tauri::command]
+async fn clear_history(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.queue.clear_history(&app).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_config(state: State<'_, AppState>) -> Result<PersistedConfig, String> {
+    Ok(state.config.lock().await.clone())
+}
+
+#[tauri::command]
+async fn save_default_options(
+    options: DownloadOptions,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut cfg = state.config.lock().await;
+    cfg.default_options = options;
+    save_config_disk(&state.config_path, &cfg);
+    Ok(())
+}
+
+#[tauri::command]
+async fn save_engine_overrides(
+    overrides: EngineOverrides,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<EngineStatus, String> {
+    {
+        let mut cfg = state.config.lock().await;
+        cfg.engine_overrides = overrides.clone();
+        save_config_disk(&state.config_path, &cfg);
+    }
+    state.queue.update_engine_overrides(overrides.clone()).await;
+    let status = check_engine_status(&overrides, &state.managed_bin_dir).await;
+    let _ = app.emit("engine-status-changed", &status);
+    Ok(status)
+}
+
+#[tauri::command]
+async fn save_ui_prefs(
+    prefs: serde_json::Value,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let theme_opt = prefs.get("theme").and_then(|v| v.as_str()).map(str::to_string);
+    {
+        let mut cfg = state.config.lock().await;
+        cfg.ui_prefs = prefs;
+        save_config_disk(&state.config_path, &cfg);
+    }
+    if let Some(theme) = theme_opt {
+        if let Some(tw) = app.get_webview_window("tray-menu") {
+            let _ = tw.emit("theme-changed", theme);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn pick_output_folder(
+    initial_dir: Option<String>,
+    app: AppHandle,
+) -> Result<Option<String>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut builder = app.dialog().file().set_title("Choose Download Folder");
+    if let Some(dir) = initial_dir.as_deref().filter(|s| !s.trim().is_empty()) {
+        let p = PathBuf::from(dir);
+        if p.is_dir() {
+            builder = builder.set_directory(p);
+        }
+    }
+    builder.pick_folder(move |folder| {
+        let _ = tx.send(folder.and_then(|fp| fp.into_path().ok()).map(|p| p.to_string_lossy().to_string()));
+    });
+    rx.await.map_err(|_| "Folder picker canceled".to_string())
+}
+
+#[tauri::command]
+async fn pick_cookies_file(app: AppHandle) -> Result<Option<String>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Select Netscape cookies.txt")
+        .add_filter("Cookies File", &["txt"])
+        .pick_file(move |file| {
+            let _ = tx.send(file.and_then(|fp| fp.into_path().ok()).map(|p| p.to_string_lossy().to_string()));
+        });
+    rx.await.map_err(|_| "File picker canceled".to_string())
+}
+
+#[tauri::command]
+async fn open_file(path: String) -> Result<(), String> {
+    open_path_in_os(&path, false)
+}
+
+#[tauri::command]
+async fn reveal_in_folder(path: String) -> Result<(), String> {
+    open_path_in_os(&path, true)
+}
+
+#[tauri::command]
+async fn open_output_folder(path: Option<String>, state: State<'_, AppState>) -> Result<(), String> {
+    let target = match path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) => p.to_string(),
+        None => state.config.lock().await.default_options.output_dir.clone(),
+    };
+    let _ = std::fs::create_dir_all(&target);
+    open_path_in_os(&target, false)
+}
+
+#[tauri::command]
+async fn read_clipboard_text(app: AppHandle) -> Result<String, String> {
+    app.clipboard()
+        .read_text()
+        .map_err(|e| format!("Clipboard read failed: {e}"))
+}
+
+#[tauri::command]
+async fn paste_and_quick_download(
+    options: Option<DownloadOptions>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let text = app
+        .clipboard()
+        .read_text()
+        .map_err(|e| format!("Could not read clipboard: {e}"))?;
+    let urls = extract_urls_from_text(&text);
+    if urls.is_empty() {
+        return Err("No valid URL found in clipboard.".to_string());
+    }
+    let opts = match options {
+        Some(o) => o,
+        None => state.config.lock().await.default_options.clone(),
+    };
+    let reqs: Vec<EnqueueRequest> = urls
+        .into_iter()
+        .map(|url| EnqueueRequest {
+            url,
+            title: None,
+            uploader: None,
+            thumbnail: None,
+            duration: None,
+            options: opts.clone(),
+        })
+        .collect();
+    let count = reqs.len();
+    let _ = state.queue.enqueue(&app, reqs).await;
+    Ok(count)
+}
+
+#[tauri::command]
+async fn set_window_size(
+    width: f64,
+    height: f64,
+    min_width: f64,
+    min_height: f64,
+    anchor_right: bool,
+    resizable: bool,
+    is_full: bool,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    apply_window_mode_resize(
+        &window,
+        width,
+        height,
+        min_width,
+        min_height,
+        anchor_right,
+        resizable,
+        is_full,
+    )?;
+    let mut cfg = state.config.lock().await;
+    capture_current_window_bounds(&window, &mut cfg.window_layout);
+    save_config_disk(&state.config_path, &cfg);
+    Ok(())
+}
+
+#[tauri::command]
+async fn resize_compact_window(
+    width: f64,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let clamped_w = width.clamp(COMPACT_MIN_W, COMPACT_MAX_W);
+    let clamped_h = (clamped_w / COMPACT_ASPECT).round();
+    window
+        .set_size(Size::Logical(LogicalSize {
+            width: clamped_w,
+            height: clamped_h,
+        }))
+        .map_err(|e| format!("Compact resize failed: {e}"))?;
+    let mut cfg = state.config.lock().await;
+    capture_current_window_bounds(&window, &mut cfg.window_layout);
+    save_config_disk(&state.config_path, &cfg);
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_always_on_top(on_top: bool, window: tauri::WebviewWindow) -> Result<(), String> {
+    window
+        .set_always_on_top(on_top)
+        .map_err(|e| format!("set_always_on_top failed: {e}"))
+}
+
+#[tauri::command]
+async fn minimize_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window
+        .minimize()
+        .map_err(|e| format!("Minimize failed: {e}"))
+}
+
+#[tauri::command]
+async fn get_window_state(window: tauri::WebviewWindow) -> Result<WindowFrameState, String> {
+    let st = query_window_state(&window);
+    #[cfg(target_os = "windows")]
+    window_frame::win32_sync_dwm_frame(&window, CURRENT_WINDOW_IS_FULL.load(Ordering::Relaxed));
+    Ok(st)
+}
+
+#[tauri::command]
+async fn toggle_maximize_window(window: tauri::WebviewWindow) -> Result<WindowFrameState, String> {
+    if window.is_fullscreen().unwrap_or(false) {
+        let _ = window.set_fullscreen(false);
+    } else if query_window_state(&window).maximized {
+        let _ = window.unmaximize();
+    } else {
+        let _ = window.maximize();
+    }
+    Ok(emit_window_state_if_changed(&window, true))
+}
+
+#[tauri::command]
+async fn toggle_fullscreen_window(window: tauri::WebviewWindow) -> Result<WindowFrameState, String> {
+    let next = !window.is_fullscreen().unwrap_or(false);
+    let _ = window.set_fullscreen(next);
+    Ok(emit_window_state_if_changed(&window, true))
+}
+
+#[tauri::command]
+async fn hide_to_tray(window: tauri::WebviewWindow) -> Result<(), String> {
+    let _ = window.hide();
+    #[cfg(target_os = "macos")]
+    {
+        let _ = window
+            .app_handle()
+            .set_activation_policy(tauri::ActivationPolicy::Accessory);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn quit_app(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let _ = state.queue.pause_all(&app).await;
+    if let Some(win) = app.get_webview_window("main") {
+        let mut cfg = state.config.lock().await;
+        capture_current_window_bounds(&win, &mut cfg.window_layout);
+        save_config_disk(&state.config_path, &cfg);
+    }
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_tray_menu_state(app: AppHandle) -> Result<TrayMenuState, String> {
+    Ok(build_tray_state(&app).await)
+}
+
+#[tauri::command]
+async fn hide_tray_menu(app: AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("tray-menu") {
+        let _ = w.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn tray_menu_action(
+    action: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("tray-menu") {
+        let _ = w.hide();
+    }
+    match action.as_str() {
+        "show" => show_main_window(&app),
+        "toggle_mode" => {
+            show_main_window(&app);
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.emit("tray-toggle-mode", ());
+            }
+        }
+        "paste_download" => {
+            let res = paste_and_quick_download(None, app.clone(), state).await;
+            if let Some(win) = app.get_webview_window("main") {
+                match res {
+                    Ok(n) => {
+                        let _ = win.emit("toast-message", format!("Queued {n} URL(s) from clipboard"));
+                    }
+                    Err(err) => {
+                        show_main_window(&app);
+                        let _ = win.emit("toast-message", err);
+                    }
+                }
+            }
+        }
+        "open_folder" => {
+            let dir = state.config.lock().await.default_options.output_dir.clone();
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = open_path_in_os(&dir, false);
+        }
+        "quit" => {
+            let _ = state.queue.pause_all(&app).await;
+            app.exit(0);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_system_appearance() -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({
+        "accent": 4,
+        "reduceTransparency": false
+    }))
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init());
+
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        show_main_window(app);
+    }));
+
+    builder
+        .invoke_handler(tauri::generate_handler![
+            get_engine_status,
+            install_engine,
+            inspect_media,
+            enqueue_downloads,
+            get_queue_state,
+            pause_job,
+            pause_all_jobs,
+            resume_job,
+            resume_all_jobs,
+            cancel_job,
+            remove_job,
+            clear_finished_jobs,
+            set_max_concurrent,
+            get_history,
+            clear_history,
+            get_config,
+            save_default_options,
+            save_engine_overrides,
+            save_ui_prefs,
+            pick_output_folder,
+            pick_cookies_file,
+            open_file,
+            reveal_in_folder,
+            open_output_folder,
+            read_clipboard_text,
+            paste_and_quick_download,
+            set_window_size,
+            resize_compact_window,
+            set_always_on_top,
+            minimize_window,
+            get_window_state,
+            toggle_maximize_window,
+            toggle_fullscreen_window,
+            hide_to_tray,
+            quit_app,
+            get_tray_menu_state,
+            hide_tray_menu,
+            tray_menu_action,
+            get_system_appearance,
+        ])
+        .setup(|app| {
+            let cfg_dir = app.path().app_config_dir().ok();
+            let config_path = cfg_dir.as_ref().map(|d| d.join("config.json"));
+            let history_path = cfg_dir.as_ref().map(|d| d.join("history.json"));
+            let managed_bin_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join("bin");
+
+            let persisted = load_config(&config_path);
+            let saved_layout = persisted.window_layout.clone();
+            let saved_ui_prefs = persisted.ui_prefs.clone();
+            let queue = QueueManager::new(
+                history_path,
+                managed_bin_dir.clone(),
+                persisted.engine_overrides.clone(),
+                persisted.max_concurrent,
+            );
+            queue.spawn_background_loops(app.handle().clone());
+
+            app.manage(AppState {
+                config: Arc::new(Mutex::new(persisted)),
+                config_path,
+                managed_bin_dir,
+                queue,
+            });
+
+            if let Some(window) = app.get_webview_window("main") {
+                let start_compact = saved_layout.mode.as_deref() == Some("compact");
+                CURRENT_WINDOW_IS_FULL.store(!start_compact, Ordering::Relaxed);
+                #[cfg(target_os = "windows")]
+                window_frame::win32_sync_dwm_frame(&window, !start_compact);
+                #[cfg(target_os = "macos")]
+                window_frame::macos_sync_window_mode(&window, !start_compact);
+
+                let scale = window.scale_factor().unwrap_or(1.0);
+                if start_compact {
+                    let pref_w = saved_ui_prefs
+                        .get("compactWidth")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(COMPACT_DEFAULT_W)
+                        .clamp(COMPACT_MIN_W, COMPACT_MAX_W);
+                    let pref_h = (pref_w / COMPACT_ASPECT).round();
+                    let phys_w = saved_layout
+                        .compact
+                        .width
+                        .map(|v| v as i32)
+                        .unwrap_or_else(|| (pref_w * scale).round() as i32)
+                        .max((COMPACT_MIN_W * scale).round() as i32);
+                    let phys_h = saved_layout
+                        .compact
+                        .height
+                        .map(|v| v as i32)
+                        .unwrap_or_else(|| (pref_h * scale).round() as i32)
+                        .max(((COMPACT_MIN_W / COMPACT_ASPECT).round() * scale).round() as i32);
+
+                    let _ = window.set_resizable(false);
+                    let _ = window.set_min_size(Some(Size::Logical(LogicalSize {
+                        width: COMPACT_MIN_W,
+                        height: (COMPACT_MIN_W / COMPACT_ASPECT).round(),
+                    })));
+                    let pinned = saved_ui_prefs
+                        .get("pinnedCompact")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(true);
+                    let _ = window.set_always_on_top(pinned);
+
+                    if let (Some(sx), Some(sy)) = (saved_layout.compact.x, saved_layout.compact.y) {
+                        let pos = validate_window_position(&window, sx, sy, phys_w, phys_h);
+                        set_window_rect_atomic(&window, pos, phys_w, phys_h);
+                    } else {
+                        let _ = window.set_size(Size::Logical(LogicalSize {
+                            width: pref_w,
+                            height: pref_h,
+                        }));
+                    }
+                } else {
+                    let pinned = saved_ui_prefs
+                        .get("pinned")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let _ = window.set_always_on_top(pinned);
+                    let min_phys_w = (FULL_MIN_W * scale).round() as i32;
+                    let min_phys_h = (FULL_MIN_H * scale).round() as i32;
+                    if let (Some(sx), Some(sy)) = (saved_layout.full.x, saved_layout.full.y) {
+                        let phys_w = saved_layout
+                            .full
+                            .width
+                            .map(|v| (v as i32).max(min_phys_w))
+                            .unwrap_or(min_phys_w);
+                        let phys_h = saved_layout
+                            .full
+                            .height
+                            .map(|v| (v as i32).max(min_phys_h))
+                            .unwrap_or(min_phys_h);
+                        let pos = validate_window_position(&window, sx, sy, phys_w, phys_h);
+                        set_window_rect_atomic(&window, pos, phys_w, phys_h);
+                    }
+                    if saved_layout.full.maximized {
+                        let _ = window.maximize();
+                    }
+                }
+                WINDOW_LAYOUT_READY.store(true, Ordering::Relaxed);
+            }
+
+            let _ = ensure_tray_menu_window(app.handle());
+
+            let mut tray_builder = TrayIconBuilder::with_id("main-tray")
+                .tooltip("YT Studio")
+                .show_menu_on_left_click(false)
+                .on_tray_icon_event(|tray, event| match event {
+                    TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    }
+                    | TrayIconEvent::DoubleClick {
+                        button: MouseButton::Left,
+                        ..
+                    } => {
+                        if let Some(tw) = tray.app_handle().get_webview_window("tray-menu") {
+                            let _ = tw.hide();
+                        }
+                        show_main_window(tray.app_handle());
+                    }
+                    TrayIconEvent::Click {
+                        button: MouseButton::Right,
+                        button_state: MouseButtonState::Up,
+                        position,
+                        ..
+                    } => {
+                        let app_h = tray.app_handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            let Some(tw) = ensure_tray_menu_window(&app_h) else {
+                                return;
+                            };
+                            let st = build_tray_state(&app_h).await;
+                            let _ = tw.emit("tray-menu-state", st);
+                            position_and_show_tray_menu(&tw, position);
+                        });
+                    }
+                    _ => {}
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            let _ = tray_builder.build(app);
+
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "tray-menu" {
+                match event {
+                    tauri::WindowEvent::Focused(false) => {
+                        LAST_TRAY_BLUR_MS.store(now_epoch_ms(), Ordering::Relaxed);
+                        let _ = window.hide();
+                    }
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                    _ => {}
+                }
+                return;
+            }
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
+                    if let Some(wv) = window.app_handle().get_webview_window("main") {
+                        let _ = emit_window_state_if_changed(&wv, false);
+                    }
+                }
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    let state = window.state::<AppState>();
+                    let pref_key = close_action_pref_key();
+                    let close_action = {
+                        let mut cfg = state.config.blocking_lock();
+                        if let Some(wv) = window.app_handle().get_webview_window("main") {
+                            capture_current_window_bounds(&wv, &mut cfg.window_layout);
+                        }
+                        save_config_disk(&state.config_path, &cfg);
+                        cfg.ui_prefs
+                            .get(pref_key)
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string)
+                    };
+
+                    match close_action.as_deref() {
+                        Some("tray") => {
+                            api.prevent_close();
+                            let _ = window.hide();
+                            #[cfg(target_os = "macos")]
+                            {
+                                let _ = window
+                                    .app_handle()
+                                    .set_activation_policy(tauri::ActivationPolicy::Accessory);
+                            }
+                        }
+                        Some("quit") => {
+                            // Let window close cleanly
+                        }
+                        _ => {
+                            api.prevent_close();
+                            let _ = window.emit("request-close-prompt", ());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building YT Studio")
+        .run(|app_handle, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                show_main_window(app_handle);
+            }
+            let _ = (app_handle, event);
+        });
+}
