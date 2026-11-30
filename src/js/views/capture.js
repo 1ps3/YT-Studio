@@ -1,7 +1,7 @@
 // Capture View: URL / Batch Intake, Inspected Video & Playlist Preview,
 // Download Style & Quality Matrix, Exact Stream Picker, Clip Trimmer, and Extras
 
-import { formatBytes, formatDuration, extractUrls, isSoundCloudUrl } from "../store.js";
+import { formatBytes, formatDuration, extractUrls, isSoundCloudUrl, isSpotifyUrl } from "../store.js";
 import { renderClipSlider, formatTimestamp, parseTimestamp } from "../components/clip-slider.js";
 
 const VIDEO_QUALITIES = [
@@ -81,7 +81,7 @@ export function createCaptureView(container, store, actions) {
         <span class="micro-label" id="capUrlHint">PASTE ONE OR MULTIPLE YOUTUBE URLS</span>
       </div>
       <div class="url-intake-row">
-        <textarea id="capUrlInput" class="studio-textarea" rows="1" placeholder="Paste YouTube or SoundCloud URL(s) — track, video, playlist, or set..."></textarea>
+        <textarea id="capUrlInput" class="studio-textarea" rows="1" placeholder="Paste YouTube, SoundCloud, or Spotify URL(s) — track, video, album, or playlist..."></textarea>
         <button type="button" class="action-btn" id="btnCapPaste" title="Paste URL from Clipboard">PASTE</button>
         <button type="button" class="action-btn" id="btnCapInspect" title="Fetch Media Info &amp; Exact Streams">INSPECT</button>
         <button type="button" class="action-btn primary" id="btnCapQuickAdd" title="Add directly to Queue using Output Deck settings">QUICK ADD</button>
@@ -115,6 +115,12 @@ export function createCaptureView(container, store, actions) {
     if (urls.length > 1) {
       urlHint.textContent = `${urls.length} URLS DETECTED · BATCH MODE`;
       btnQuickAdd.textContent = `QUEUE ${urls.length} URLS`;
+    } else if (isSpotifyUrl(urlInput.value)) {
+      urlHint.textContent =
+        urlInput.value.includes("/playlist/") || urlInput.value.includes("/album/")
+          ? "SPOTIFY COLLECTION DETECTED · INSPECT TO PICK TRACKS OR QUICK ADD ALL"
+          : "SPOTIFY TRACK DETECTED · MATCHES AUDIO VIA YOUTUBE";
+      btnQuickAdd.textContent = "QUICK ADD";
     } else if (isSoundCloudUrl(urlInput.value)) {
       urlHint.textContent = urlInput.value.includes("/sets/")
         ? "SOUNDCLOUD SET DETECTED · CLICK INSPECT TO PICK TRACKS"
@@ -124,7 +130,7 @@ export function createCaptureView(container, store, actions) {
       urlHint.textContent = "PLAYLIST LINK DETECTED · CLICK INSPECT TO PICK ITEMS";
       btnQuickAdd.textContent = "QUICK ADD";
     } else {
-      urlHint.textContent = "YOUTUBE & SOUNDCLOUD · ONE URL PER LINE FOR BATCH";
+      urlHint.textContent = "YOUTUBE · SOUNDCLOUD · SPOTIFY · ONE URL PER LINE FOR BATCH";
       btnQuickAdd.textContent = "QUICK ADD";
     }
   }
@@ -452,6 +458,7 @@ export function createCaptureView(container, store, actions) {
             ${m.viewCount ? `<span>· ${Number(m.viewCount).toLocaleString()} views</span>` : ""}
           </div>
           <div class="meta-badges">
+            ${isSpotifyUrl(m.url) ? `<span class="tag-pill accent-ok">SPOTIFY · YT AUDIO</span>` : ""}
             ${isSoundCloudUrl(m.url) ? `<span class="tag-pill accent-amber">SOUNDCLOUD</span>` : ""}
             ${maxH ? `<span class="tag-pill accent-pink">MAX ${maxH}p</span>` : ""}
             ${has60 ? `<span class="tag-pill accent-teal">60 FPS</span>` : ""}

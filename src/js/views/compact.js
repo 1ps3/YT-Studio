@@ -57,7 +57,7 @@ export function createCompactWidget(container, store, actions) {
 
       <!-- URL Paste / Drop Box -->
       <div class="cmp-intake-row">
-        <input type="text" id="cmpUrlInput" class="studio-input cmp-url-input" placeholder="Paste or drop YouTube / SoundCloud URL..." />
+        <input type="text" id="cmpUrlInput" class="studio-input cmp-url-input" placeholder="Paste YouTube, SoundCloud, or Spotify URL..." />
         <button type="button" class="action-btn sm" id="cmpBtnPaste" title="Paste from Clipboard">PASTE</button>
         <button type="button" class="action-btn sm" id="cmpBtnInspect" title="Inspect Track, Video, or Playlist">INSPECT</button>
         <button type="button" class="action-btn sm primary" id="cmpBtnDownload" title="Download with current style &amp; quality">DOWNLOAD</button>

@@ -73,6 +73,15 @@ export function isSoundCloudUrl(url) {
   return /(?:^|\/\/)(?:m\.|on\.)?(?:soundcloud\.com|snd\.sc)\//i.test(String(url || "").trim());
 }
 
+export function isSpotifyUrl(url) {
+  const s = String(url || "").trim();
+  return /^spotify:(?:track|album|playlist):/i.test(s) || /(?:^|\/\/)open\.spotify\.com\//i.test(s);
+}
+
+export function isAudioPlatformUrl(url) {
+  return isSoundCloudUrl(url) || isSpotifyUrl(url);
+}
+
 export function extractUrls(text) {
   const out = [];
   const raw = String(text || "").replace(/(?<!^)(https?:\/\/)/gi, "\n$1");
@@ -223,7 +232,7 @@ class StudioStore {
   setUrlInput(val) {
     this.urlInput = String(val ?? "");
     const urls = extractUrls(this.urlInput);
-    if (urls.length > 0 && urls.every((u) => isSoundCloudUrl(u)) && this.options.style !== "audio_only") {
+    if (urls.length > 0 && urls.every((u) => isAudioPlatformUrl(u)) && this.options.style !== "audio_only") {
       this.updateOptions({ style: "audio_only" });
     }
     if (urls.length > 1 && this.inspected) {

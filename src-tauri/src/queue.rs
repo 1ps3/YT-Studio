@@ -1,5 +1,6 @@
 use crate::engine::{resolve_all_paths, EngineOverrides};
-use crate::ytdlp::{build_download_args, parse_progress_line, DownloadOptions, ParsedLine};
+use crate::spotify::{is_spotify_url, resolve_spotify_download_target};
+use crate::ytdlp::{build_download_args, parse_progress_line, DownloadOptions, DownloadStyle, ParsedLine};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -651,7 +652,39 @@ impl QueueManager {
             }
         }
 
-        let args = build_download_args(&job.url, &job.options, &engine_paths);
+        // If this is a Spotify track URL, resolve metadata and match official audio via YouTube search
+        let mut effective_url = job.url.clone();
+        let mut effective_opts = job.options.clone();
+        if is_spotify_url(&job.url) {
+            effective_opts.style = DownloadStyle::AudioOnly;
+            match resolve_spotify_download_target(&job.url, Some(&job.title)).await {
+                Ok((search_query, meta_opt)) => {
+                    effective_url = search_query;
+                    if let Some(meta) = meta_opt {
+                        let snap = {
+                            let mut guard = self.inner.lock().await;
+                            if let Some(j) = guard.jobs.iter_mut().find(|j| j.id == job.id) {
+                                j.title = meta.title;
+                                j.uploader = Some(meta.uploader);
+                                j.duration = meta.duration;
+                                j.thumbnail = meta.thumbnail;
+                                j.options.style = DownloadStyle::AudioOnly;
+                                j.phase_label = "MATCHING YT".to_string();
+                            }
+                            Self::build_snapshot(&guard)
+                        };
+                        let _ = app.emit("queue-updated", &snap);
+                    }
+                }
+                Err(err) => {
+                    self.finish_job(&app, &job.id, JobStatus::Failed, None, Some(err))
+                        .await;
+                    return;
+                }
+            }
+        }
+
+        let args = build_download_args(&effective_url, &effective_opts, &engine_paths);
         let mut cmd = tokio::process::Command::new(&engine_paths.yt_dlp);
         cmd.args(&args)
             .stdout(std::process::Stdio::piped())

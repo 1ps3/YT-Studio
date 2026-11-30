@@ -1,5 +1,6 @@
 mod engine;
 mod queue;
+mod spotify;
 mod window_frame;
 mod ytdlp;
 
@@ -241,6 +242,9 @@ async fn inspect_media(
     cookies_source: CookiesSource,
     state: State<'_, AppState>,
 ) -> Result<InspectedMedia, String> {
+    if spotify::is_spotify_url(&url) {
+        return spotify::inspect_spotify_url(&url).await;
+    }
     let overrides = state.config.lock().await.engine_overrides.clone();
     let custom_dir = overrides
         .custom_bin_dir
@@ -258,7 +262,30 @@ async fn enqueue_downloads(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<QueueSnapshot, String> {
-    Ok(state.queue.enqueue(&app, items).await)
+    let mut expanded = Vec::with_capacity(items.len());
+    for item in items {
+        if let Some((kind, _)) = spotify::parse_spotify_url(&item.url) {
+            if kind == "album" || kind == "playlist" {
+                let media = spotify::inspect_spotify_url(&item.url).await?;
+                for entry in media.entries {
+                    let mut opts = item.options.clone();
+                    opts.style = ytdlp::DownloadStyle::AudioOnly;
+                    opts.trim_enabled = false;
+                    expanded.push(EnqueueRequest {
+                        url: entry.url,
+                        title: Some(entry.title),
+                        uploader: entry.uploader.or_else(|| Some(media.uploader.clone())),
+                        thumbnail: entry.thumbnail.or_else(|| media.thumbnail.clone()),
+                        duration: entry.duration,
+                        options: opts,
+                    });
+                }
+                continue;
+            }
+        }
+        expanded.push(item);
+    }
+    Ok(state.queue.enqueue(&app, expanded).await)
 }
 
 #[tauri::command]
