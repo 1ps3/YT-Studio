@@ -196,12 +196,18 @@ async fn build_tray_state(app: &AppHandle) -> TrayMenuState {
 
 fn extract_urls_from_text(text: &str) -> Vec<String> {
     let mut urls = Vec::new();
-    for token in text.split_whitespace() {
-        let cleaned = token.trim_matches(|c: char| matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | ','));
-        if cleaned.starts_with("http://") || cleaned.starts_with("https://") {
-            if !urls.iter().any(|u| u == cleaned) {
-                urls.push(cleaned.to_string());
-            }
+    let normalized = text
+        .replace("https://", "\nhttps://")
+        .replace("http://", "\nhttp://");
+    for token in normalized.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';')) {
+        let cleaned = token
+            .trim_matches(|c: char| matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']'))
+            .trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | '!' | '?'));
+        if (cleaned.starts_with("http://") || cleaned.starts_with("https://"))
+            && cleaned.len() > 10
+            && !urls.iter().any(|u| u == cleaned)
+        {
+            urls.push(cleaned.to_string());
         }
     }
     urls

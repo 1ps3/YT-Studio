@@ -107,7 +107,7 @@ export function createCompactWidget(container, store, actions) {
   const wave = createSpeedWave(root.querySelector("#cmpWaveSlot"));
 
   urlInput.addEventListener("input", () => {
-    store.urlInput = urlInput.value;
+    store.setUrlInput(urlInput.value);
   });
 
   urlInput.addEventListener("keydown", (e) => {
@@ -138,16 +138,20 @@ export function createCompactWidget(container, store, actions) {
       return;
     }
     urlInput.value = txt.trim();
-    store.urlInput = urlInput.value;
-    if (extractUrls(urlInput.value).length === 1 && store.engineStatus?.ready) {
+    store.setUrlInput(urlInput.value);
+    const urls = extractUrls(urlInput.value);
+    if (urls.length === 1 && store.engineStatus?.ready) {
       runCompactInspect();
+    } else if (urls.length > 1) {
+      actions.toast(`Batch ready: ${urls.length} URLs`);
+      renderStage();
     }
   });
 
   btnInspect.addEventListener("click", runCompactInspect);
 
   btnDownload.addEventListener("click", async () => {
-    store.urlInput = urlInput.value.trim();
+    store.setUrlInput(urlInput.value.trim());
     if (!store.engineStatus?.ready) {
       actions.toast("Install yt-dlp engine in Full Console first", true);
       return;
@@ -155,6 +159,9 @@ export function createCompactWidget(container, store, actions) {
     try {
       const n = await store.enqueueCurrentSelection();
       actions.toast(`Queued ${n} download${n === 1 ? "" : "s"}`);
+      urlInput.value = "";
+      store.setUrlInput("");
+      renderStage();
     } catch (err) {
       actions.toast(err.message || String(err), true);
     }

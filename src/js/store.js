@@ -71,9 +71,11 @@ export function formatEta(secs) {
 
 export function extractUrls(text) {
   const out = [];
-  for (const tok of String(text || "").split(/\s+/)) {
-    const clean = tok.replace(/^["'<(\[]+|[">)\],]+$/g, "");
-    if (/^https?:\/\/\S+/i.test(clean) && !out.includes(clean)) {
+  const raw = String(text || "").replace(/(?<!^)(https?:\/\/)/gi, "\n$1");
+  const matches = raw.match(/https?:\/\/[^\s"'<>(),\]]+/gi) || [];
+  for (const m of matches) {
+    const clean = m.replace(/[.,;!?]+$/g, "");
+    if (clean && !out.includes(clean)) {
       out.push(clean);
     }
   }
@@ -214,6 +216,18 @@ class StudioStore {
     this.emit("inspecting", this.inspecting);
   }
 
+  setUrlInput(val) {
+    this.urlInput = String(val ?? "");
+    const urls = extractUrls(this.urlInput);
+    if (urls.length > 1 && this.inspected) {
+      this.inspected = null;
+      this.inspectError = null;
+      this.selectedPlaylistUrls.clear();
+      this.emit("inspected", { media: null, error: null });
+    }
+    this.emit("url-input", { value: this.urlInput, urls });
+  }
+
   setActiveTab(tab) {
     this.activeTab = tab;
     this.emit("tab", tab);
@@ -269,7 +283,23 @@ class StudioStore {
   async enqueueCurrentSelection() {
     const opts = { ...this.options };
 
-    // Case 1: Inspected playlist with checked entries
+    // Case 1: Multiple URLs pasted in batch box (always takes precedence over stale single/playlist inspection)
+    const urls = extractUrls(this.urlInput);
+    if (urls.length > 1) {
+      const items = urls.map((url) => ({
+        url,
+        title: null,
+        uploader: null,
+        thumbnail: null,
+        duration: null,
+        options: { ...opts, trimEnabled: false },
+      }));
+      const snap = await invoke("enqueue_downloads", { items });
+      this.setQueue(snap);
+      return items.length;
+    }
+
+    // Case 2: Inspected playlist with checked entries
     if (this.inspected?.kind === "playlist") {
       const chosen = (this.inspected.entries || []).filter((e) =>
         this.selectedPlaylistUrls.has(e.url)
@@ -283,22 +313,6 @@ class StudioStore {
         uploader: e.uploader || this.inspected.uploader,
         thumbnail: e.thumbnail || this.inspected.thumbnail,
         duration: e.duration,
-        options: { ...opts, trimEnabled: false },
-      }));
-      const snap = await invoke("enqueue_downloads", { items });
-      this.setQueue(snap);
-      return items.length;
-    }
-
-    // Case 2: Multiple URLs pasted in batch box
-    const urls = extractUrls(this.urlInput);
-    if (urls.length > 1) {
-      const items = urls.map((url) => ({
-        url,
-        title: null,
-        uploader: null,
-        thumbnail: null,
-        duration: null,
         options: { ...opts, trimEnabled: false },
       }));
       const snap = await invoke("enqueue_downloads", { items });

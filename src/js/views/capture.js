@@ -109,31 +109,25 @@ export function createCaptureView(container, store, actions) {
 
   function syncTextareaHeight() {
     urlInput.style.height = "auto";
-    const lines = Math.max(1, Math.min(4, (urlInput.value.match(/\n/g) || []).length + 1));
-    urlInput.rows = lines;
     const urls = extractUrls(urlInput.value);
+    const lines = Math.max(1, Math.min(5, (urlInput.value.match(/\n/g) || []).length + 1));
+    urlInput.rows = lines;
     if (urls.length > 1) {
       urlHint.textContent = `${urls.length} URLS DETECTED · BATCH MODE`;
+      btnQuickAdd.textContent = `QUEUE ${urls.length} URLS`;
     } else if (urlInput.value.includes("list=")) {
       urlHint.textContent = "PLAYLIST LINK DETECTED · CLICK INSPECT TO PICK ITEMS";
+      btnQuickAdd.textContent = "QUICK ADD";
     } else {
-      urlHint.textContent = "PASTE ONE OR MULTIPLE YOUTUBE URLS";
+      urlHint.textContent = "ONE URL PER LINE FOR BATCH · ENTER FOR NEW LINE";
+      btnQuickAdd.textContent = "QUICK ADD";
     }
   }
 
   urlInput.addEventListener("input", () => {
-    store.urlInput = urlInput.value;
+    store.setUrlInput(urlInput.value);
     syncTextareaHeight();
-  });
-
-  urlInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-      const urls = extractUrls(urlInput.value);
-      if (urls.length <= 1 && urlInput.value.trim()) {
-        e.preventDefault();
-        runInspect();
-      }
-    }
+    renderInspectArea();
   });
 
   btnPaste.addEventListener("click", async () => {
@@ -142,12 +136,24 @@ export function createCaptureView(container, store, actions) {
       actions.toast("Clipboard is empty", true);
       return;
     }
-    urlInput.value = txt.trim();
-    store.urlInput = urlInput.value;
+    const incoming = txt.trim();
+    const existing = urlInput.value.trim();
+    const incomingUrls = extractUrls(incoming);
+    const existingUrls = extractUrls(existing);
+    // If user already has URL(s) in the box and pastes a different URL, append on a new line for easy batch building
+    if (existingUrls.length > 0 && incomingUrls.length > 0 && !incomingUrls.every((u) => existingUrls.includes(u))) {
+      urlInput.value = `${existing}\n${incoming}`;
+    } else {
+      urlInput.value = incoming;
+    }
+    store.setUrlInput(urlInput.value);
     syncTextareaHeight();
+    renderInspectArea();
     const urls = extractUrls(urlInput.value);
     if (urls.length === 1 && store.engineStatus?.ready) {
       runInspect();
+    } else if (urls.length > 1) {
+      actions.toast(`Batch ready: ${urls.length} URLs`);
     }
   });
 
@@ -157,7 +163,13 @@ export function createCaptureView(container, store, actions) {
       actions.toast("Paste a YouTube URL first", true);
       return;
     }
-    store.urlInput = val;
+    store.setUrlInput(val);
+    const urls = extractUrls(val);
+    if (urls.length > 1) {
+      renderInspectArea();
+      actions.toast(`${urls.length} URLs in batch — click QUEUE ${urls.length} URLS or DOWNLOAD NOW`);
+      return;
+    }
     if (!store.engineStatus?.ready) {
       actions.toast("Install the yt-dlp engine first (top banner)", true);
       return;
@@ -168,7 +180,7 @@ export function createCaptureView(container, store, actions) {
   btnInspect.addEventListener("click", runInspect);
 
   btnQuickAdd.addEventListener("click", async () => {
-    store.urlInput = urlInput.value.trim();
+    store.setUrlInput(urlInput.value.trim());
     try {
       const count = await store.enqueueCurrentSelection();
       actions.toast(`Added ${count} item${count === 1 ? "" : "s"} to download queue`);
@@ -249,6 +261,66 @@ export function createCaptureView(container, store, actions) {
       `;
       inspectArea.querySelector("#btnClearInspectErr")?.addEventListener("click", () => {
         store.setInspected(null, null);
+      });
+      return;
+    }
+
+    const batchUrls = extractUrls(store.urlInput);
+    if (batchUrls.length > 1) {
+      inspectArea.innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px">
+          <div class="card-head">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="tag-pill accent-teal">BATCH · ${batchUrls.length} URLS</span>
+              <span class="micro-label">ALL WILL DOWNLOAD USING ACTIVE STYLE &amp; QUALITY</span>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button type="button" class="action-btn sm" id="btnClearBatch">CLEAR</button>
+              <button type="button" class="action-btn sm primary" id="btnQueueBatch">QUEUE ${batchUrls.length} URLS</button>
+            </div>
+          </div>
+          <div class="playlist-list">
+            ${batchUrls
+              .map(
+                (u, i) => `
+              <div class="playlist-item checked" style="cursor:default">
+                <span class="playlist-idx">#${String(i + 1).padStart(2, "0")}</span>
+                <span class="playlist-title stream-mono" style="font-size:10.5px">${esc(u)}</span>
+                <button type="button" class="action-btn sm" style="padding:1px 6px;font-size:9px" data-rmbatch="${i}" title="Remove from batch">✕</button>
+              </div>
+            `
+              )
+              .join("")}
+          </div>
+        </div>
+      `;
+      inspectArea.querySelector("#btnClearBatch")?.addEventListener("click", () => {
+        urlInput.value = "";
+        store.setUrlInput("");
+        syncTextareaHeight();
+        renderInspectArea();
+      });
+      inspectArea.querySelector("#btnQueueBatch")?.addEventListener("click", async () => {
+        try {
+          const n = await store.enqueueCurrentSelection();
+          actions.toast(`Queued ${n} batch URLs`);
+          urlInput.value = "";
+          store.setUrlInput("");
+          syncTextareaHeight();
+          renderInspectArea();
+          store.setActiveTab("queue");
+        } catch (err) {
+          actions.toast(err.message || String(err), true);
+        }
+      });
+      inspectArea.querySelectorAll("[data-rmbatch]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const next = batchUrls.filter((_, idx) => idx !== Number(btn.dataset.rmbatch));
+          urlInput.value = next.join("\n");
+          store.setUrlInput(urlInput.value);
+          syncTextareaHeight();
+          renderInspectArea();
+        });
       });
       return;
     }

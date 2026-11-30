@@ -214,17 +214,20 @@ export function createOutputDock(container, store, actions) {
     summarySub.textContent = extras.length ? extras.join(" · ") : "Clean standard output";
 
     // Contextual CTA label
-    if (store.inspected?.kind === "playlist") {
+    const urls = extractUrls(store.urlInput);
+    if (urls.length > 1) {
+      ctaText.textContent = `QUEUE ${urls.length} URLS`;
+    } else if (store.inspected?.kind === "playlist") {
       const n = store.selectedPlaylistUrls.size;
       ctaText.textContent = n > 0 ? `QUEUE PLAYLIST (${n})` : "SELECT ITEMS";
     } else {
-      const urls = extractUrls(store.urlInput);
-      ctaText.textContent = urls.length > 1 ? `QUEUE ${urls.length} URLS` : "DOWNLOAD NOW";
+      ctaText.textContent = "DOWNLOAD NOW";
     }
   }
 
   store.on("options", syncDock);
   store.on("inspected", syncDock);
+  store.on("url-input", syncDock);
   store.on("hydrated", syncDock);
   syncDock();
 
