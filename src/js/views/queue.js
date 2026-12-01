@@ -47,7 +47,7 @@ export function createQueueView(container, store, actions) {
     container.innerHTML = `
       <div class="view-header">
         <div>
-          <h2 class="view-title">DOWNLOAD QUEUE</h2>
+          <h2 class="view-title">Download Queue</h2>
           <p class="view-subtitle">
             ${q.activeCount} active · ${q.queuedCount} queued · ${q.aggregateSpeedBps > 0 ? formatSpeed(q.aggregateSpeedBps) : "Idle"}
           </p>

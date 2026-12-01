@@ -122,10 +122,10 @@ export function createCaptureView(container, store, actions) {
     <div class="studio-card" id="capIntakeCard">
       <div class="card-head">
         <span class="card-title">MEDIA CAPTURE · SINGLE · PLAYLIST · BATCH</span>
-        <span class="micro-label" id="capUrlHint">YOUTUBE · SPOTIFY · APPLE MUSIC · SOUNDCLOUD · TIKTOK · INSTAGRAM · X · TWITCH · +1,000 SITES</span>
+        <span class="micro-label cap-url-hint" id="capUrlHint">CTRL+V ANYWHERE · ONE URL PER LINE FOR BATCH</span>
       </div>
       <div class="url-intake-row">
-        <textarea id="capUrlInput" class="studio-textarea" rows="1" placeholder="Paste any URL — YouTube, Spotify, Apple Music, SoundCloud, Bandcamp, TikTok, Instagram, X, Twitch, Reddit..."></textarea>
+        <textarea id="capUrlInput" class="studio-textarea" rows="1" placeholder="Paste a URL — video, track, album, or playlist..."></textarea>
         <button type="button" class="action-btn" id="btnCapPaste" title="Paste URL from Clipboard (or press Ctrl+V anywhere)">PASTE</button>
         <button type="button" class="action-btn" id="btnCapInspect" title="Fetch Media Info &amp; Exact Streams">INSPECT</button>
         <button type="button" class="action-btn primary" id="btnCapQuickAdd" title="Add directly to Queue using Output Deck settings">QUICK ADD</button>
@@ -152,10 +152,20 @@ export function createCaptureView(container, store, actions) {
   const extrasCard = container.querySelector("#capExtrasCard");
 
   function syncTextareaHeight() {
-    urlInput.style.height = "auto";
-    const urls = extractUrls(urlInput.value);
-    const lines = Math.max(1, Math.min(5, (urlInput.value.match(/\n/g) || []).length + 1));
-    urlInput.rows = lines;
+    const val = urlInput.value;
+    if (!val) {
+      urlInput.rows = 1;
+      urlInput.style.height = "38px";
+      urlInput.style.overflowY = "hidden";
+    } else {
+      const lines = Math.max(1, Math.min(5, (val.match(/\n/g) || []).length + 1));
+      urlInput.rows = lines;
+      urlInput.style.height = "auto";
+      const nextH = Math.min(112, Math.max(38, urlInput.scrollHeight));
+      urlInput.style.height = `${nextH}px`;
+      urlInput.style.overflowY = urlInput.scrollHeight > 112 ? "auto" : "hidden";
+    }
+    const urls = extractUrls(val);
     if (urls.length > 1) {
       urlHint.textContent = `${urls.length} URLS DETECTED · BATCH MODE`;
       btnQuickAdd.textContent = `QUEUE ${urls.length} URLS`;
@@ -164,7 +174,7 @@ export function createCaptureView(container, store, actions) {
       urlHint.textContent = plat?.hint || "READY TO INSPECT OR QUICK ADD";
       btnQuickAdd.textContent = "QUICK ADD";
     } else {
-      urlHint.textContent = "PASTE ANY LINK OR ONE URL PER LINE FOR BATCH · CTRL+V ANYWHERE";
+      urlHint.textContent = "CTRL+V ANYWHERE · ONE URL PER LINE FOR BATCH";
       btnQuickAdd.textContent = "QUICK ADD";
     }
   }

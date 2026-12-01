@@ -54,7 +54,7 @@ export function createSettingsView(container, store, actions) {
     container.innerHTML = `
       <div class="view-header">
         <div>
-          <h2 class="view-title">SETTINGS</h2>
+          <h2 class="view-title">Settings</h2>
           <p class="view-subtitle">Managed Media Engine, Studio Themes, Output Templates &amp; Workflow Preferences</p>
         </div>
       </div>
@@ -109,8 +109,8 @@ export function createSettingsView(container, store, actions) {
 
       <div class="settings-grid">
         <!-- APPEARANCE & WORKFLOW -->
-        <div class="studio-card">
-          <div class="card-title">APPEARANCE &amp; STUDIO WORKFLOW</div>
+        <div class="studio-card settings-group">
+          <div class="card-title">Appearance &amp; Studio Workflow</div>
 
           <div class="set-row">
             <div class="set-row-copy">
@@ -146,7 +146,7 @@ export function createSettingsView(container, store, actions) {
 
           <div class="set-row">
             <div class="set-row-copy">
-              <div class="set-row-title">YT Studio Updates · v${esc(store.appVersion || "0.1.8")}</div>
+              <div class="set-row-title">YT Studio Updates · v${esc(store.appVersion || "0.1.9")}</div>
               <div class="set-row-desc">${esc(store.updateInfo?.message || "Checks GitHub Releases (1ps3/YT-Studio)")}</div>
             </div>
             <div class="set-row-ctrl">
@@ -161,8 +161,8 @@ export function createSettingsView(container, store, actions) {
         </div>
 
         <!-- OUTPUT & NETWORK DEFAULTS -->
-        <div class="studio-card">
-          <div class="card-title">OUTPUT &amp; NETWORK DEFAULTS</div>
+        <div class="studio-card settings-group">
+          <div class="card-title">Output &amp; Network Defaults</div>
 
           <div class="set-row">
             <div class="set-row-copy">

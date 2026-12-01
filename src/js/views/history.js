@@ -45,7 +45,7 @@ export function createHistoryView(container, store, actions) {
     container.innerHTML = `
       <div class="view-header">
         <div>
-          <h2 class="view-title">HISTORY</h2>
+          <h2 class="view-title">History</h2>
           <p class="view-subtitle">${all.length} recorded session item${all.length === 1 ? "" : "s"}</p>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">

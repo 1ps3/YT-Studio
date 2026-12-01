@@ -128,20 +128,11 @@ fn schedule_window_layout_save(window: tauri::WebviewWindow) {
 
 #[cfg(target_os = "macos")]
 fn macos_tray_template_icon() -> tauri::image::Image<'static> {
-    // 44x44 (@2x Retina = 22pt) alpha-only monochrome silhouette matching YT Studio's dial-download icon.
-    // Marked `icon_as_template(true)` so macOS automatically tints it white on Dark menu bars and
-    // dark on Light menu bars while preserving the subtle 32% alpha track contrast.
+    // 44x44 (@2x Retina = 22pt) 4x4 supersampled alpha-only monochrome silhouette
+    // matching YT Studio's downward capture arrow + dock bar icon.
     const SIZE: usize = 44;
     let cx = 22.0_f32;
-    let cy = 22.5_f32;
-    let arc_r = 16.5_f32;
-    let arc_hw = 1.85_f32;
-    let gap_start = 48.0_f32.to_radians();
-    let gap_end = 132.0_f32.to_radians();
-    let cap1_x = cx + arc_r * gap_start.cos();
-    let cap1_y = cy + arc_r * gap_start.sin();
-    let cap2_x = cx + arc_r * gap_end.cos();
-    let cap2_y = cy + arc_r * gap_end.sin();
+    let cy = 22.0_f32;
 
     fn dist_seg(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
         let pax = px - ax;
@@ -157,25 +148,19 @@ fn macos_tray_template_icon() -> tauri::image::Image<'static> {
         for x in 0..SIZE {
             let mut alpha_sum = 0.0_f32;
             for sy in 0..4 {
-                let fy = y as f32 + (sy as f32 + 0.5) * 0.25;
-                let dy = fy - cy;
+                let dy = (y as f32 + (sy as f32 + 0.5) * 0.25) - cy;
                 for sx in 0..4 {
-                    let fx = x as f32 + (sx as f32 + 0.5) * 0.25;
-                    let dx = fx - cx;
-                    let r = (dx * dx + dy * dy).sqrt();
-                    let ang = dy.atan2(dx);
-                    let in_gap = ang > gap_start && ang < gap_end;
-                    let on_arc = ((r - arc_r).abs() <= arc_hw && !in_gap)
-                        || (fx - cap1_x).hypot(fy - cap1_y) <= arc_hw
-                        || (fx - cap2_x).hypot(fy - cap2_y) <= arc_hw;
+                    let dx = (x as f32 + (sx as f32 + 0.5) * 0.25) - cx;
 
-                    let on_stem = dist_seg(dx, dy, 0.0, -7.2, 0.0, 4.0) <= 1.55;
-                    let on_left = dist_seg(dx, dy, -5.2, -0.4, 0.0, 4.8) <= 1.55;
-                    let on_right = dist_seg(dx, dy, 5.2, -0.4, 0.0, 4.8) <= 1.55;
-                    let on_bar = dist_seg(dx, dy, -5.8, 8.2, 5.8, 8.2) <= 1.35;
+                    let on_stem = dist_seg(dx, dy, 0.0, -13.0, 0.0, 3.8) <= 2.35;
+                    let on_left = dist_seg(dx, dy, -8.8, -3.4, 0.0, 5.2) <= 2.35;
+                    let on_right = dist_seg(dx, dy, 8.8, -3.4, 0.0, 5.2) <= 2.35;
+                    let on_bar = dist_seg(dx, dy, -10.4, 12.6, 10.4, 12.6) <= 2.1;
 
-                    if on_arc || on_stem || on_left || on_right || on_bar {
+                    if on_stem || on_left || on_right {
                         alpha_sum += 1.0;
+                    } else if on_bar {
+                        alpha_sum += 0.78;
                     }
                 }
             }

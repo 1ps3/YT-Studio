@@ -23,9 +23,12 @@
 }
 
 :root {
+  /* Typography */
   --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-display: "Space Grotesk", "Inter", -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace;
+
+  /* Surfaces (Stealth Obsidian default) */
   --bg-shell: #0c0c0c;
   --bg-pod: #090909;
   --bg-canvas: #0b0b0b;
@@ -33,30 +36,52 @@
   --bg-panel: #1b1b1d;
   --bg-inset: #121213;
   --bg-hover: #252527;
-  --border: #262628;
+  --shell-tex: none;
+  --card-tex: none;
+
+  /* Single crisp hairlines (NO double outlines) */
+  --border: rgba(255, 255, 255, 0.065);
   --border-subtle: #1f1f21;
   --border-strong: #38383b;
-  --double-ring:
-    inset 0 1px 16px rgba(255, 255, 255, 0.03),
-    0 0 0 3px #0c0c0c,
-    0 0 0 4px #1e1e20;
+
+  /* Soft elevation shadows (top 1px catch-light + gentle depth, NO double ring) */
+  --card-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 4px 16px rgba(0, 0, 0, 0.16),
+    0 1px 3px rgba(0, 0, 0, 0.1);
   --float-shadow:
-    inset 0 1px 16px rgba(255, 255, 255, 0.03),
-    0 0 0 3px #0c0c0c,
-    0 0 0 4px #1e1e20,
-    0 10px 26px rgba(0, 0, 0, 0.52);
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 10px 28px rgba(0, 0, 0, 0.36),
+    0 2px 6px rgba(0, 0, 0, 0.18);
+  --float-shadow-sm:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 3px 12px rgba(0, 0, 0, 0.14),
+    0 1px 2px rgba(0, 0, 0, 0.08);
+
+  /* Text */
   --text-primary: #f2f2f2;
   --text-secondary: #9c9c9c;
   --text-muted: #6e6e6e;
+
+  /* Semantic accents */
   --accent-danger: #ff5a52;
   --accent-ok: #3ee07f;
   --accent-warn: #f5b83d;
+  --accent-blue: #3898ff;
   --accent-pink: #ec2f8c;
   --accent-teal: #2dd4bf;
-  --accent-purple: #a832f5;
-  --shell-tex: none;
-  --card-tex: none;
-  --hw-tex: none;
+  --accent-purple: #a855f7;
+  --accent-cyan: #22c7f0;
+
+  /* Card radial top glow defaults */
+  --card-glow: transparent;
+  --card-glow-strength: 14%;
+  --card-glow-mid: 4%;
+  --card-glow-height: 76px;
+
+  /* Live macOS accent fallback (overridden dynamically by themes.js) */
+  --mac-accent: #0a84ff;
+  --mac-accent-fg: #ffffff;
 }
 
 * {
@@ -94,18 +119,18 @@ button, input, select, textarea {
 
 /* Scrollbars */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.16);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.3);
 }
 
 /* =========================
@@ -117,7 +142,7 @@ button, input, select, textarea {
   height: 100%;
   background-color: var(--bg-pod);
   background-image: var(--shell-tex);
-  border: 1px solid #2b2b2b;
+  border: 1px solid var(--border);
   border-radius: 18px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   overflow: hidden;
@@ -138,7 +163,7 @@ button, input, select, textarea {
 
 .app-shell.mode-full {
   background-color: var(--bg-shell);
-  border-color: #262626;
+  border-color: var(--border);
   border-radius: 16px;
 }
 
@@ -327,6 +352,7 @@ html.is-snapped body {
   font-size: 9.5px;
   font-weight: 700;
   letter-spacing: 0.9px;
+  text-transform: uppercase;
   padding: 4px 12px;
   border-radius: 7px;
   cursor: pointer;
@@ -394,8 +420,7 @@ html.is-snapped body {
   border-color: rgba(255, 255, 255, 0.18);
 }
 
-.icon-btn.active .pin-svg,
-.compact-chrome-btn.active .pin-svg {
+.icon-btn.active .pin-svg {
   fill: currentColor;
 }
 
@@ -460,8 +485,9 @@ html.is-snapped body {
   font-family: var(--font-display);
   font-size: 13px;
   font-weight: 700;
-  letter-spacing: 1.5px;
+  letter-spacing: 1.4px;
   color: var(--text-primary);
+  text-transform: uppercase;
 }
 
 .view-subtitle {
@@ -470,25 +496,33 @@ html.is-snapped body {
   color: var(--text-muted);
 }
 
-/* Recessed Studio Cards (Matching iD Interface Double-Ring & Panel Depth) */
+/* Single-Hairline Studio Cards with Soft Shadow & Radial Top Glow (NO Double Outlines) */
 .studio-card {
   position: relative;
   background-color: var(--bg-card);
-  background-image: var(--card-tex);
+  background-image:
+    radial-gradient(
+      82% var(--card-glow-height) at 50% 0px,
+      color-mix(in srgb, var(--card-glow) var(--card-glow-strength), transparent) 0%,
+      color-mix(in srgb, var(--card-glow) var(--card-glow-mid), transparent) 52%,
+      transparent 100%
+    ),
+    var(--card-tex);
+  background-repeat: no-repeat, repeat;
+  background-clip: padding-box;
   border: 1px solid var(--border);
   border-radius: 14px;
   padding: 13px 14px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  box-shadow: var(--card-shadow);
   display: flex;
   flex-direction: column;
   gap: 11px;
   flex-shrink: 0;
+  overflow: hidden;
 }
 
 .studio-card.accent-glow {
-  background:
-    radial-gradient(65% 76px at 50% -16px, color-mix(in srgb, var(--card-glow, #ec2f8c) 11%, transparent) 0%, transparent 100%),
-    var(--bg-card);
+  --card-glow: var(--accent-pink);
 }
 
 .card-head {
@@ -519,8 +553,9 @@ html.is-snapped body {
   background:
     radial-gradient(80% 100px at 0% 0%, rgba(245, 184, 61, 0.14) 0%, transparent 100%),
     var(--bg-card);
-  border: 1px solid rgba(245, 184, 61, 0.35);
+  border: 1px solid rgba(245, 184, 61, 0.32);
   border-radius: 14px;
+  box-shadow: var(--card-shadow);
   padding: 12px 14px;
   display: flex;
   align-items: center;
@@ -547,11 +582,24 @@ html.is-snapped body {
   color: var(--text-secondary);
 }
 
+.cap-url-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+
 /* Inputs & Textareas */
 .url-intake-row {
   display: flex;
-  align-items: stretch;
+  align-items: flex-start;
   gap: 8px;
+}
+
+.url-intake-row .action-btn {
+  height: 38px;
+  flex-shrink: 0;
 }
 
 .studio-input,
@@ -571,10 +619,18 @@ html.is-snapped body {
 
 .studio-textarea {
   resize: none;
-  line-height: 1.4;
+  line-height: 18px;
+  height: 38px;
   min-height: 38px;
-  max-height: 108px;
+  max-height: 112px;
   padding: 9px 12px;
+  overflow-y: hidden;
+  overflow-x: hidden;
+}
+
+.studio-textarea:placeholder-shown {
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .studio-input:focus,
@@ -1343,7 +1399,7 @@ html.is-snapped body {
 }
 
 /* =========================
-   RIGHT FLOATING OUTPUT DECK (Exact iD Interface .master-dock Sibling)
+   RIGHT FLOATING OUTPUT DECK (Design-System .ui-dock Sibling — Single Hairline)
    ========================= */
 .master-dock {
   --deck-glow: #ec2f8c;
@@ -1353,10 +1409,12 @@ html.is-snapped body {
   position: relative;
   width: 266px;
   flex-shrink: 0;
-  background: var(--bg-pod);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background-color: var(--bg-pod);
+  background-image: var(--card-tex);
+  background-clip: padding-box;
+  border: 1px solid var(--border);
   border-radius: 16px;
-  box-shadow: var(--double-ring);
+  box-shadow: var(--card-shadow);
   margin: 5px 10px 10px 4px;
   padding: 13px 12px;
   display: flex;
@@ -1565,9 +1623,11 @@ html.is-snapped body {
 }
 
 .job-card {
-  background: var(--bg-card);
+  background-color: var(--bg-card);
+  background-image: var(--card-tex);
   border: 1px solid var(--border);
   border-radius: 12px;
+  box-shadow: var(--float-shadow-sm);
   padding: 10px 12px;
   display: flex;
   gap: 12px;
@@ -2029,223 +2089,6 @@ html.is-snapped body {
   overflow: hidden;
 }
 
-.compact-left-col {
-  width: 116px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-}
-
-.compact-dial-wrap {
-  width: 220px;
-  height: 220px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.compact-right-col {
-  width: 116px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.compact-right-btns {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 11px;
-}
-
-.hw-btn-well {
-  border-radius: 999px;
-  padding: 3px;
-  background: var(--hw-well-bg, #0a0a0d);
-  border: 1px solid var(--hw-well-border, #1e1e25);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.85);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.hw-btn-well-pill {
-  width: 100%;
-}
-
-.hw-btn {
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  background: linear-gradient(180deg, var(--hw-btn-top, #1a1a20) 0%, var(--hw-btn-bot, #131317) 100%);
-  border: 1.5px solid var(--hw-btn-border, #26262f);
-  color: var(--hw-btn-fg, #9a9aa8);
-  font-family: var(--font-ui);
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  cursor: pointer;
-  padding: 0;
-  transition: transform 90ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
-}
-
-.hw-btn:hover {
-  color: #f0f0f6;
-  border-color: #3d3d4a;
-}
-
-.hw-btn:active {
-  transform: scale(0.95);
-}
-
-.hw-btn-circle {
-  width: 46px;
-  height: 46px;
-  font-size: 9.5px;
-}
-
-.hw-btn-pill {
-  width: 100%;
-  height: 42px;
-  padding: 0 10px;
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.hw-btn.is-active {
-  border-color: #e4e4ec;
-  color: #ffffff;
-  box-shadow: 0 0 9px rgba(255, 255, 255, 0.16);
-}
-
-.hw-btn.is-pink {
-  border-color: #ec2f8c;
-  color: #f9a8d4;
-  background: rgba(236, 47, 140, 0.12);
-}
-
-.hw-btn.is-teal {
-  border-color: #2dd4bf;
-  color: #99f6e4;
-  background: rgba(45, 212, 191, 0.12);
-}
-
-.hw-btn.is-purple {
-  border-color: #a832f5;
-  color: #d8b4fe;
-  background: rgba(168, 50, 245, 0.12);
-}
-
-/* Hardware Segmented Speed LED Capsule */
-.hw-meter-capsule {
-  width: 48px;
-  height: 196px;
-  border-radius: 999px;
-  padding: 13px 7px 11px;
-  background: var(--hw-meter-bg, #09090c);
-  border: 1px solid var(--hw-meter-border, #212128);
-  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.92);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
-  pointer-events: none;
-}
-
-.hw-meter-rows {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.hw-meter-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 2px;
-}
-
-.hw-meter-seg {
-  width: 11px;
-  height: 4.5px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.08);
-  transition: background 90ms linear, box-shadow 90ms linear;
-}
-
-.hw-meter-lbl {
-  font-family: var(--font-mono);
-  font-size: 6.8px;
-  font-weight: 700;
-  color: var(--hw-meter-lbl, rgba(255, 255, 255, 0.36));
-  width: 14px;
-  text-align: center;
-}
-
-.hw-meter-tag {
-  font-family: var(--font-mono);
-  font-size: 7.5px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: rgba(255, 255, 255, 0.45);
-}
-
-.compact-chrome {
-  position: absolute;
-  top: 8px;
-  right: 9px;
-  display: flex;
-  gap: 3px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 150ms ease;
-  z-index: 20;
-}
-
-.compact-view:hover .compact-chrome {
-  opacity: 0.94;
-  pointer-events: auto;
-}
-
-.compact-chrome-btn {
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  background: rgba(10, 10, 14, 0.65);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #9e9ea8;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  padding: 0;
-  transition: background 140ms ease, color 140ms ease;
-}
-
-.compact-chrome-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
-  color: #ffffff;
-}
-
-.compact-chrome-btn.active {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.16);
-}
-
-.compact-chrome-btn.close-btn:hover {
-  background: rgba(255, 90, 82, 0.38);
-  color: #ffffff;
-}
-
 .compact-corner-grip {
   position: absolute;
   right: 4px;
@@ -2292,7 +2135,7 @@ body.tray-menu-body {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
+  box-shadow: var(--float-shadow);
 }
 
 .tray-menu-head {
@@ -2418,8 +2261,13 @@ body.tray-menu-body {
 .close-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 950;
-  background: rgba(6, 6, 9, 0.72);
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  margin: 0;
+  z-index: 9990;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.64);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
@@ -2428,10 +2276,11 @@ body.tray-menu-body {
 
 .close-modal-card {
   width: 340px;
+  max-width: 100%;
   background: var(--bg-card);
   border: 1px solid var(--border-strong);
-  border-radius: 16px;
-  padding: 18px;
+  border-radius: 14px;
+  padding: 18px 20px 16px;
   box-shadow: var(--float-shadow);
   display: flex;
   flex-direction: column;
@@ -2502,10 +2351,10 @@ body.tray-menu-body {
 }
 
 /* =========================
-   STUDIO THEME SUITE (9 THEMES MATCHING iD INTERFACE)
+   STUDIO THEME SUITE (10 THEMES — NO DOUBLE OUTLINES, SOFT SHADOWS)
    ========================= */
 
-/* 02 · STUDIO DAYLIGHT */
+/* 02 · STUDIO DAYLIGHT (CRISP WHITE / SILVER) */
 :root[data-theme="daylight"] {
   --bg-shell: #e7e9ee;
   --bg-pod: #ffffff;
@@ -2514,27 +2363,65 @@ body.tray-menu-body {
   --bg-panel: #eceff4;
   --bg-inset: #eef0f5;
   --bg-hover: #dfe4ed;
-  --border: #cfd4df;
+  --border: rgba(25, 35, 55, 0.1);
   --border-subtle: #dcdfe8;
   --border-strong: #b0b7c6;
-  --double-ring:
-    0 1px 3px rgba(18, 22, 30, 0.06),
-    0 0 0 3px #e7e9ee,
-    0 0 0 4px #d4d8e2;
+  --card-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 4px 12px rgba(18, 28, 48, 0.07),
+    0 1px 3px rgba(18, 28, 48, 0.05);
+  --float-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 8px 22px rgba(18, 28, 48, 0.12),
+    0 2px 5px rgba(18, 28, 48, 0.06);
+  --float-shadow-sm:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 3px 10px rgba(18, 28, 48, 0.06),
+    0 1px 2px rgba(18, 28, 48, 0.04);
   --text-primary: #15171d;
   --text-secondary: #4c5260;
   --text-muted: #788090;
-  --hw-bg-top: #f7f8fb;
-  --hw-bg-bot: #e6e9f0;
-  --hw-well-bg: #d7dce6;
-  --hw-well-border: #c2c8d5;
-  --hw-btn-top: #ffffff;
-  --hw-btn-bot: #edf0f6;
-  --hw-btn-border: #c5cbd7;
-  --hw-btn-fg: #3b404c;
-  --hw-meter-bg: #e2e6ee;
-  --hw-meter-border: #c5cbd7;
-  --hw-meter-lbl: rgba(24, 28, 38, 0.48);
+}
+
+:root[data-light-ui="true"] .top-nav-tabs,
+:root[data-light-ui="true"] .seg-group {
+  background: #e2e5ed;
+  border-color: #cfd4df;
+}
+
+:root[data-light-ui="true"] .action-btn:not(.primary):not(.danger):not(.warn),
+:root[data-light-ui="true"] .telemetry-pill:not(.is-ok):not(.is-warn):not(.update-avail-pill) {
+  background: #eceff4;
+  border-color: #cfd4df;
+  color: #3a404d;
+}
+
+:root[data-light-ui="true"] .action-btn:not(.primary):not(.danger):not(.warn):hover:not(:disabled) {
+  background: #dfe4ee;
+  border-color: #b4bccb;
+  color: #15171d;
+}
+
+:root[data-light-ui="true"] .dock-select {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1.2 1.2L5 4.8L8.8 1.2' fill='none' stroke='%234c5260' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  border-color: #c5cbd7;
+  color: #15171d;
+}
+
+:root[data-light-ui="true"] .switch-toggle {
+  background: #d2d7e2;
+  border-color: #bcc3d1;
+}
+
+:root[data-light-ui="true"] .switch-toggle::after {
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 20, 30, 0.2);
+}
+
+:root[data-light-ui="true"] .switch-toggle.on {
+  background: #16a34a;
+  border-color: #15803d;
 }
 
 :root[data-light-ui="true"] .top-nav-tabs .nav-item.active,
@@ -2545,9 +2432,9 @@ body.tray-menu-body {
 :root[data-light-ui="true"] .dock-cta-btn,
 :root[data-light-ui="true"] .custom-select-opt.selected,
 :root[data-light-ui="true"] .mini-pill.active {
-  background: #15171d;
+  background: #181a20;
   color: #ffffff;
-  border-color: #15171d;
+  border-color: #181a20;
 }
 
 :root[data-light-ui="true"] .qual-tile.active .qual-tile-sub {
@@ -2562,7 +2449,11 @@ body.tray-menu-body {
   color: #15171d;
 }
 
-/* 03 · PURE MONOCHROME */
+:root[data-light-ui="true"] ::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.2);
+}
+
+/* 03 · PURE MONOCHROME (ZERO-COLOR ARCHITECTURAL) */
 :root[data-theme="mono"] {
   --bg-shell: #080809;
   --bg-pod: #0a0a0c;
@@ -2570,26 +2461,26 @@ body.tray-menu-body {
   --bg-card: #131315;
   --bg-panel: #18181b;
   --bg-inset: #0e0e10;
-  --border: #252529;
+  --border: rgba(255, 255, 255, 0.07);
   --border-subtle: #1d1d21;
   --border-strong: #3a3a40;
-  --double-ring:
-    inset 0 1px 14px rgba(255, 255, 255, 0.025),
-    0 0 0 3px #080809,
-    0 0 0 4px #212126;
   --accent-danger: #ffffff;
   --accent-ok: #e4e4e8;
   --accent-warn: #d4d4dc;
+  --accent-blue: #ffffff;
   --accent-pink: #ffffff;
-  --accent-teal: #e4e4e8;
-  --accent-purple: #d4d4dc;
+  --accent-teal: #e0e0e6;
+  --accent-purple: #e0e0e6;
+  --accent-cyan: #e0e0e6;
+  --card-glow-strength: 6%;
+  --card-glow-mid: 2%;
 }
 
 :root[data-theme="mono"] .master-dock,
 :root[data-theme="mono"] .cmp-pod {
   --deck-glow: #ffffff !important;
-  --deck-glow-strong: rgba(255, 255, 255, 0.09) !important;
-  --deck-glow-soft: rgba(255, 255, 255, 0.03) !important;
+  --deck-glow-strong: rgba(255, 255, 255, 0.07) !important;
+  --deck-glow-soft: rgba(255, 255, 255, 0.025) !important;
   --deck-accent: #e4e4e8 !important;
 }
 
@@ -2598,11 +2489,15 @@ body.tray-menu-body {
   border-color: #ffffff;
 }
 
+:root[data-theme="mono"] .switch-toggle.on::after {
+  background: #0b0b0d;
+}
+
 :root[data-theme="mono"] .job-progress-fill.is-active {
   background: #ffffff;
 }
 
-/* 04 · PRISM STUDIO */
+/* 04 · PRISM STUDIO (HIGH-COLOR DEEP INDIGO) */
 :root[data-theme="prism"] {
   --bg-shell: #0a0b14;
   --bg-pod: #0c0e1c;
@@ -2611,23 +2506,27 @@ body.tray-menu-body {
   --bg-panel: #191d35;
   --bg-inset: #0f1222;
   --bg-hover: #24294a;
-  --border: #282d4c;
+  --border: rgba(168, 180, 255, 0.12);
   --border-subtle: #1e223b;
   --border-strong: #3f4775;
-  --double-ring:
-    inset 0 1px 18px rgba(168, 85, 247, 0.08),
-    0 0 0 3px #0a0b14,
-    0 0 0 4px #252b4a;
-  --hw-bg-top: #181c33;
-  --hw-bg-bot: #101324;
-  --hw-well-bg: #0a0c18;
-  --hw-well-border: #252a48;
-  --hw-btn-top: #1d223e;
-  --hw-btn-bot: #14182d;
-  --hw-btn-border: #313861;
+  --card-glow-strength: 20%;
 }
 
-/* 05 · WARM VINTAGE */
+/* 05 · OFFICIAL GRAPHITE (AUDIENT MK3) */
+:root[data-theme="audient"] {
+  --bg-shell: #17191d;
+  --bg-pod: #1e2026;
+  --bg-canvas: #16181c;
+  --bg-card: #23252b;
+  --bg-panel: #292c34;
+  --bg-inset: #1a1c21;
+  --bg-hover: #323640;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-subtle: #282b33;
+  --border-strong: #474d5c;
+}
+
+/* 06 · WARM VINTAGE ANALOGUE */
 :root[data-theme="vintage"] {
   --bg-shell: #110f0d;
   --bg-pod: #141210;
@@ -2636,258 +2535,555 @@ body.tray-menu-body {
   --bg-panel: #24201c;
   --bg-inset: #151210;
   --bg-hover: #2f2924;
-  --border: #332d26;
+  --border: rgba(244, 224, 196, 0.09);
   --border-subtle: #26211c;
   --border-strong: #4a4138;
-  --double-ring:
-    inset 0 1px 14px rgba(229, 160, 75, 0.045),
-    0 0 0 3px #110f0d,
-    0 0 0 4px #2b251f;
   --text-primary: #f4ece1;
   --text-secondary: #b5a898;
   --text-muted: #7d7265;
-  --hw-bg-top: #211d19;
-  --hw-bg-bot: #15120f;
-  --hw-well-bg: #100e0c;
-  --hw-well-border: #2a251f;
-  --hw-btn-top: #26211d;
-  --hw-btn-bot: #1a1714;
-  --hw-btn-border: #352e27;
 }
 
-/* 06 · BRUSHED GUNMETAL */
+/* 07 · BRUSHED GUNMETAL */
 :root[data-theme="brushed"] {
   --bg-shell: #1b1d21;
   --shell-tex:
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.024) 0px, rgba(255, 255, 255, 0.024) 1px, transparent 1px, transparent 3px),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.026) 0px, rgba(255, 255, 255, 0.026) 1px, transparent 1px, transparent 3px),
     linear-gradient(125deg, rgba(255, 255, 255, 0.05) 0%, transparent 45%, rgba(0, 0, 0, 0.22) 100%);
   --bg-pod: #1d2026;
   --bg-canvas: #16181d;
   --bg-card: #252830;
-  --card-tex: repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.018) 0px, rgba(255, 255, 255, 0.018) 1px, transparent 1px, transparent 2.5px);
+  --card-tex: repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.02) 0px, rgba(255, 255, 255, 0.02) 1px, transparent 1px, transparent 2.5px);
   --bg-panel: #2c303a;
   --bg-inset: #191c22;
-  --border: #3d424e;
+  --border: rgba(255, 255, 255, 0.1);
   --border-subtle: #313540;
   --border-strong: #535968;
-  --double-ring:
-    inset 0 1px 0 rgba(255, 255, 255, 0.13),
-    0 0 0 3px #1b1d21,
-    0 0 0 4px #373c48;
-  --hw-bg-top: #3e424c;
-  --hw-bg-bot: #262930;
-  --hw-tex: repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.03) 0px, rgba(255, 255, 255, 0.03) 1px, transparent 1px, transparent 2.5px);
 }
 
-/* 07 · TACTILE CARBON */
+/* 08 · TACTILE CARBON */
 :root[data-theme="carbon"] {
   --bg-shell: #0c0d10;
   --shell-tex:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.032) 25%, transparent 25%) -4px 0 / 8px 8px,
-    linear-gradient(225deg, rgba(255, 255, 255, 0.02) 25%, transparent 25%) -4px 0 / 8px 8px,
-    linear-gradient(315deg, rgba(255, 255, 255, 0.032) 25%, transparent 25%) 0 0 / 8px 8px,
+    linear-gradient(135deg, rgba(255, 255, 255, 0.034) 25%, transparent 25%) -4px 0 / 8px 8px,
+    linear-gradient(225deg, rgba(255, 255, 255, 0.022) 25%, transparent 25%) -4px 0 / 8px 8px,
+    linear-gradient(315deg, rgba(255, 255, 255, 0.034) 25%, transparent 25%) 0 0 / 8px 8px,
     linear-gradient(45deg, rgba(0, 0, 0, 0.34) 25%, transparent 25%) 0 0 / 8px 8px;
   --bg-pod: #0e0f13;
   --bg-canvas: #0b0c0f;
   --bg-card: #15161b;
   --bg-panel: #1b1d24;
   --bg-inset: #101116;
-  --border: #2b2d36;
+  --border: rgba(255, 255, 255, 0.08);
   --border-subtle: #20222a;
   --border-strong: #414552;
-  --double-ring:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 0 0 3px #0c0d10,
-    0 0 0 4px #252730;
-  --hw-bg-top: #17181e;
-  --hw-bg-bot: #0f1014;
-  --hw-tex:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.034) 25%, transparent 25%) -4px 0 / 8px 8px,
-    linear-gradient(225deg, rgba(255, 255, 255, 0.02) 25%, transparent 25%) -4px 0 / 8px 8px;
 }
 
-/* 08 · POWDERCOAT SLATE */
+/* 09 · POWDERCOAT SLATE */
 :root[data-theme="powdercoat"] {
   --bg-shell: #1e2024;
   --shell-tex:
-    radial-gradient(rgba(255, 255, 255, 0.05) 0.7px, transparent 0.7px) 0 0 / 4px 4px,
+    radial-gradient(rgba(255, 255, 255, 0.055) 0.7px, transparent 0.7px) 0 0 / 4px 4px,
     radial-gradient(rgba(0, 0, 0, 0.28) 0.7px, transparent 0.7px) 2px 2px / 4px 4px;
   --bg-pod: #202227;
   --bg-canvas: #191b1f;
   --bg-card: #272a30;
   --bg-panel: #2e3239;
   --bg-inset: #1d1f24;
-  --border: #3a3e46;
+  --border: rgba(255, 255, 255, 0.09);
   --border-subtle: #2e3239;
   --border-strong: #4e535e;
-  --double-ring:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
-    0 0 0 3px #1e2024,
-    0 0 0 4px #363a42;
 }
 
-/* =========================
-   09 · MACOS LIQUID GLASS (ADAPTIVE LIGHT / DARK · CLEAR / TINTED)
-   ========================= */
+/* ============================================================================
+   10 · AUTHENTIC MACOS LIQUID GLASS (12-STEP SYSTEM SETTINGS & APPLE MUSIC PASS)
+   ============================================================================ */
+
+/* Dark Mode Liquid Glass (Default macOS Dark — Neutral Apple Canvases, Zero Blue Tint) */
 :root[data-theme="liquidglass"] {
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", sans-serif;
-  --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
-  --bg-shell: rgba(28, 28, 30, 0.96);
-  --shell-tex: none;
-  --bg-pod: rgba(44, 44, 48, 0.88);
-  --bg-canvas: rgba(26, 26, 28, 0.94);
-  --bg-card: rgba(44, 44, 48, 0.88);
-  --bg-panel: rgba(54, 54, 58, 0.9);
-  --bg-inset: rgba(36, 36, 40, 0.88);
+  --font-mono: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+
+  --bg-shell: #1e1e1e;
+  --bg-canvas: #1e1e1e;
+  --bg-card: #262628;
+  --bg-pod: rgba(34, 34, 36, 0.86);
+  --bg-panel: #2b2b2e;
+  --bg-inset: #212123;
   --bg-hover: rgba(255, 255, 255, 0.1);
-  --border: rgba(255, 255, 255, 0.14);
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.24);
-  --double-ring:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    inset 0 -0.5px 0 rgba(255, 255, 255, 0.05),
-    0 10px 28px rgba(0, 0, 0, 0.34);
-  --float-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 14px 36px rgba(0, 0, 0, 0.42);
-  --text-primary: rgba(255, 255, 255, 0.94);
-  --text-secondary: rgba(235, 235, 245, 0.72);
-  --text-muted: rgba(235, 235, 245, 0.48);
+  --shell-tex: none;
+  --card-tex: none;
+
+  --border: rgba(255, 255, 255, 0.08);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(255, 255, 255, 0.14);
+
+  --card-shadow: none;
+  --float-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  --float-shadow-sm: none;
+
+  --text-primary: rgba(255, 255, 255, 0.92);
+  --text-secondary: rgba(235, 235, 245, 0.62);
+  --text-muted: rgba(235, 235, 245, 0.42);
+
   --accent-ok: #30d158;
-  --accent-warn: #ffd60a;
+  --accent-warn: #ff9f0a;
   --accent-danger: #ff453a;
 }
 
 :root[data-theme="liquidglass"][data-glass-tint="tinted"] {
-  --bg-shell: rgba(28, 28, 30, 0.99);
-  --bg-pod: rgba(44, 44, 48, 0.97);
-  --bg-canvas: rgba(26, 26, 28, 0.98);
-  --bg-card: rgba(44, 44, 48, 0.97);
-  --bg-panel: rgba(54, 54, 58, 0.98);
-  --bg-inset: rgba(36, 36, 40, 0.96);
+  --bg-pod: rgba(34, 34, 36, 0.96);
 }
 
+/* Light Mode Liquid Glass (Auto from macOS prefers-color-scheme: light) */
+:root[data-theme="liquidglass"][data-glass-scheme="light"] {
+  --bg-shell: #f5f5f7;
+  --bg-canvas: #f5f5f7;
+  --bg-card: #ffffff;
+  --bg-pod: rgba(255, 255, 255, 0.92);
+  --bg-panel: #ffffff;
+  --bg-inset: #f0f0f3;
+  --bg-hover: rgba(0, 0, 0, 0.06);
+
+  --border: rgba(0, 0, 0, 0.075);
+  --border-subtle: rgba(0, 0, 0, 0.055);
+  --border-strong: rgba(0, 0, 0, 0.14);
+
+  --card-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.04);
+  --float-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+  --float-shadow-sm: 0 0.5px 1px rgba(0, 0, 0, 0.04);
+
+  --text-primary: #1d1d1f;
+  --text-secondary: rgba(29, 29, 31, 0.62);
+  --text-muted: rgba(29, 29, 31, 0.44);
+
+  --accent-ok: #34c759;
+  --accent-warn: #ff9500;
+  --accent-danger: #ff3b30;
+}
+
+/* Step 1 & 5: SF Pro body & Title Case typography */
+:root[data-theme="liquidglass"] body {
+  font-feature-settings: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme="liquidglass"] .view-title {
+  text-transform: none;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.15px;
+}
+
+:root[data-theme="liquidglass"] .view-subtitle {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+:root[data-theme="liquidglass"] .card-title,
+:root[data-theme="liquidglass"] .dock-title {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+}
+
+:root[data-theme="liquidglass"] .micro-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.35px;
+}
+
+:root[data-theme="liquidglass"] .top-nav-tabs .nav-item,
+:root[data-theme="liquidglass"] .set-row-title {
+  text-transform: none;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: -0.05px;
+}
+
+:root[data-theme="liquidglass"] .top-nav-tabs .nav-item.active {
+  font-weight: 600;
+}
+
+:root[data-theme="liquidglass"] .set-row-desc {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+/* Step 2: Flat crisp content cards (ZERO ambient color blobs, ZERO heavy shadows, ZERO card blur) */
 :root[data-theme="liquidglass"] .app-shell {
-  border-color: rgba(255, 255, 255, 0.2);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: none;
+}
+
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .app-shell {
+  border-color: rgba(0, 0, 0, 0.12);
 }
 
 :root[data-theme="liquidglass"] .studio-card,
-:root[data-theme="liquidglass"] .master-dock,
-:root[data-theme="liquidglass"] .cmp-pod,
-:root[data-theme="liquidglass"] .job-card {
-  border-radius: 16px;
-  border-color: rgba(255, 255, 255, 0.14);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    inset 0 -0.5px 0 rgba(255, 255, 255, 0.05),
-    0 6px 20px rgba(0, 0, 0, 0.24);
+:root[data-theme="liquidglass"] .job-card,
+:root[data-theme="liquidglass"] .engine-banner {
+  border-radius: 12px;
+  background-color: var(--bg-card);
+  background-image: none;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .studio-card,
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .job-card,
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .engine-banner {
+  background-color: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.07);
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.04);
+}
+
+:root[data-theme="liquidglass"] .dock-ambient-glow {
+  display: none;
+}
+
+:root[data-theme="liquidglass"] .cmp-pod {
+  background: var(--bg-shell);
+}
+
+:root[data-theme="liquidglass"] .dock-wave-slot,
+:root[data-theme="liquidglass"] .cmp-wave-slot {
+  background: rgba(0, 0, 0, 0.22);
+  border-color: rgba(255, 255, 255, 0.07);
+}
+
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .dock-wave-slot,
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .cmp-wave-slot {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.08);
+  box-shadow: inset 0 0.5px 1.5px rgba(0, 0, 0, 0.06);
+}
+
+:root[data-theme="liquidglass"] .media-preview-card,
+:root[data-theme="liquidglass"] .extra-box,
+:root[data-theme="liquidglass"] .engine-bin-tile,
+:root[data-theme="liquidglass"] .dock-summary-box,
+:root[data-theme="liquidglass"] .cmp-inspect-card,
+:root[data-theme="liquidglass"] .cmp-active-box,
+:root[data-theme="liquidglass"] .cmp-info-box {
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  box-shadow: none;
+}
+
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .media-preview-card,
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .extra-box,
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .engine-bin-tile,
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .dock-summary-box,
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .cmp-inspect-card,
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .cmp-active-box,
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .cmp-info-box {
+  background: #f7f7f9;
+  border: 1px solid rgba(0, 0, 0, 0.065);
+}
+
+/* Step 3: Frosted Liquid Glass Floating Chrome (Inspector Dock, Menus, Tray, Modals) */
+:root[data-theme="liquidglass"] .master-dock {
+  border-radius: 14px;
+  background-color: var(--bg-pod);
+  background-image: none;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  backdrop-filter: blur(28px) saturate(160%);
+}
+
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .master-dock {
+  background-color: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.075);
+  box-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.05);
 }
 
 :root[data-theme="liquidglass"] .tray-menu-card,
 :root[data-theme="liquidglass"] .custom-select-menu,
 :root[data-theme="liquidglass"] .close-modal-card {
-  border-radius: 14px;
-  background: rgba(42, 46, 56, 0.92);
-  border-color: rgba(255, 255, 255, 0.22);
-  -webkit-backdrop-filter: blur(28px) saturate(185%);
-  backdrop-filter: blur(28px) saturate(185%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.26),
-    0 14px 36px rgba(0, 0, 0, 0.42);
+  border-radius: 12px;
+  background: rgba(40, 40, 42, 0.84);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  backdrop-filter: blur(30px) saturate(180%);
 }
 
-:root[data-theme="liquidglass"] .top-nav-tabs .nav-item.active,
-:root[data-theme="liquidglass"] .seg-btn.active,
-:root[data-theme="liquidglass"] .qual-tile.active,
-:root[data-theme="liquidglass"] .stream-row.selected,
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .tray-menu-card,
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .custom-select-menu,
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .close-modal-card {
+  background: rgba(246, 246, 248, 0.86);
+  border: 0.5px solid rgba(0, 0, 0, 0.12);
+  color: #1d1d1f;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+}
+
+/* Step 4: Apple System Settings Inset Grouped Lists (no nested boxes) */
+:root[data-theme="liquidglass"] .studio-card.settings-group {
+  padding: 0;
+  gap: 0;
+}
+
+:root[data-theme="liquidglass"] .studio-card.settings-group > .card-title {
+  padding: 12px 14px 8px;
+  text-transform: none;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.05px;
+  color: var(--text-secondary);
+}
+
+:root[data-theme="liquidglass"] .studio-card.settings-group > .set-row {
+  background: transparent;
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 10px 14px;
+}
+
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .studio-card.settings-group > .set-row {
+  border-top-color: rgba(0, 0, 0, 0.06);
+}
+
+/* Step 6: Floating Liquid Glass Topbar Nav Capsule (Apple Music pill) */
+:root[data-theme="liquidglass"] .top-nav-tabs {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.075);
+  border: 0.5px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.16),
+    0 2px 10px rgba(0, 0, 0, 0.24);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+}
+
+:root[data-theme="liquidglass"] .top-nav-tabs .nav-item {
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+:root[data-theme="liquidglass"] .top-nav-tabs .nav-item.active {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+}
+
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .top-nav-tabs {
+  background: rgba(0, 0, 0, 0.055);
+  border: 0.5px solid rgba(0, 0, 0, 0.06);
+  box-shadow: none;
+}
+
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .top-nav-tabs .nav-item {
+  color: rgba(29, 29, 31, 0.68);
+}
+
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .top-nav-tabs .nav-item.active {
+  background: #ffffff;
+  color: #1d1d1f;
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.11),
+    0 0.5px 1px rgba(0, 0, 0, 0.06);
+}
+
+/* Step 7 & 8: Arrow cursor + native brightness press feedback (no web scale shrink) */
+:root[data-theme="liquidglass"] button,
+:root[data-theme="liquidglass"] select,
+:root[data-theme="liquidglass"] .dock-select,
+:root[data-theme="liquidglass"] .custom-select-opt,
+:root[data-theme="liquidglass"] .seg-btn,
+:root[data-theme="liquidglass"] .switch-toggle,
+:root[data-theme="liquidglass"] .tray-menu-item {
+  cursor: default;
+}
+
+:root[data-theme="liquidglass"] .action-btn:active,
+:root[data-theme="liquidglass"] .seg-btn:active,
+:root[data-theme="liquidglass"] .dock-cta-btn:active {
+  transform: none;
+  filter: brightness(1.2);
+}
+
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .action-btn:active,
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .seg-btn:active,
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .dock-cta-btn:active {
+  filter: brightness(0.9);
+}
+
+:root[data-theme="liquidglass"] .studio-input:focus,
+:root[data-theme="liquidglass"] .studio-textarea:focus {
+  box-shadow: none;
+}
+
+/* Step 9: Native macOS focus rings */
+:root[data-theme="liquidglass"] button:focus-visible,
+:root[data-theme="liquidglass"] input:focus-visible,
+:root[data-theme="liquidglass"] textarea:focus-visible,
+:root[data-theme="liquidglass"] .dock-select:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--mac-accent) 50%, transparent);
+  outline-offset: 0;
+}
+
+:root[data-theme="liquidglass"] button:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Step 10 & 11: Native Push Buttons, NSSegmentedControl, NSPopUpButton, Switches */
+:root[data-theme="liquidglass"] .pill-dot.ok,
+:root[data-theme="liquidglass"] .pill-dot.warn,
+:root[data-theme="liquidglass"] .tray-status-dot.connected,
+:root[data-theme="liquidglass"] .style-choice-btn.active .style-choice-dot {
+  box-shadow: none;
+}
+
+:root[data-theme="liquidglass"] .action-btn,
+:root[data-theme="liquidglass"] .telemetry-pill {
+  border-radius: 999px;
+  font-weight: 500;
+  letter-spacing: 0.15px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+:root[data-theme="liquidglass"] .action-btn:hover:not(.primary):not(.danger):not(.warn):not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .action-btn,
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .telemetry-pill {
+  background: rgba(0, 0, 0, 0.05);
+  border: 0.5px solid rgba(0, 0, 0, 0.08);
+  color: #1d1d1f;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.03);
+}
+
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .action-btn:hover:not(.primary):not(.danger):not(.warn):not(:disabled) {
+  background: rgba(0, 0, 0, 0.09);
+  border-color: rgba(0, 0, 0, 0.13);
+}
+
 :root[data-theme="liquidglass"] .action-btn.primary,
 :root[data-theme="liquidglass"] .dock-cta-btn,
+:root[data-theme="liquidglass"] .qual-tile.active,
+:root[data-theme="liquidglass"] .stream-row.selected,
+:root[data-theme="liquidglass"] .mini-pill.active,
 :root[data-theme="liquidglass"] .custom-select-opt.selected,
-:root[data-theme="liquidglass"] .mini-pill.active {
-  background: var(--mac-accent, #0a84ff);
-  color: var(--mac-accent-fg, #ffffff);
-  border-color: var(--mac-accent, #0a84ff);
+:root[data-theme="liquidglass"] .custom-select-opt:hover:not(:disabled) {
+  background: var(--mac-accent);
+  border-color: transparent;
+  color: var(--mac-accent-fg);
+  box-shadow: none;
 }
 
 :root[data-theme="liquidglass"] .qual-tile.active .qual-tile-sub {
   color: rgba(255, 255, 255, 0.82);
 }
 
-/* Liquid Glass — Automatic macOS Light Mode */
-:root[data-theme="liquidglass"][data-glass-scheme="light"] {
-  --bg-shell: rgba(245, 245, 247, 0.96);
-  --bg-pod: rgba(255, 255, 255, 0.88);
-  --bg-canvas: rgba(242, 242, 246, 0.94);
-  --bg-card: rgba(255, 255, 255, 0.88);
-  --bg-panel: rgba(248, 248, 250, 0.92);
-  --bg-inset: rgba(235, 235, 240, 0.88);
-  --bg-hover: rgba(0, 0, 0, 0.055);
-  --border: rgba(0, 0, 0, 0.09);
-  --border-subtle: rgba(0, 0, 0, 0.06);
-  --border-strong: rgba(0, 0, 0, 0.16);
-  --accent-ok: #34c759;
-  --accent-danger: #ff3b30;
-  --double-ring:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 8px 24px rgba(0, 0, 0, 0.08);
-  --float-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 12px 30px rgba(0, 0, 0, 0.12);
-  --text-primary: #1d1d1f;
-  --text-secondary: rgba(29, 29, 31, 0.68);
-  --text-muted: rgba(29, 29, 31, 0.46);
+:root[data-theme="liquidglass"] .action-btn.danger {
+  background: var(--accent-danger);
+  border-color: transparent;
+  color: #ffffff;
 }
 
-:root[data-theme="liquidglass"][data-glass-scheme="light"][data-glass-tint="tinted"] {
-  --bg-shell: rgba(245, 245, 247, 0.99);
-  --bg-pod: rgba(255, 255, 255, 0.97);
-  --bg-canvas: rgba(242, 242, 246, 0.98);
-  --bg-card: rgba(255, 255, 255, 0.97);
-  --bg-panel: rgba(248, 248, 250, 0.98);
-  --bg-inset: rgba(235, 235, 240, 0.96);
+:root[data-theme="liquidglass"] .action-btn.warn {
+  background: var(--accent-warn);
+  border-color: transparent;
+  color: #ffffff;
 }
 
-:root[data-theme="liquidglass"][data-glass-scheme="light"] .app-shell {
-  border-color: rgba(255, 255, 255, 0.88);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+:root[data-theme="liquidglass"] .seg-group {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: none;
+  box-shadow: inset 0 0.5px 1px rgba(0, 0, 0, 0.28);
 }
 
-:root[data-theme="liquidglass"][data-glass-scheme="light"] .studio-card,
-:root[data-theme="liquidglass"][data-glass-scheme="light"] .master-dock,
-:root[data-theme="liquidglass"][data-glass-scheme="light"] .cmp-pod,
-:root[data-theme="liquidglass"][data-glass-scheme="light"] .job-card {
-  border-color: rgba(25, 35, 55, 0.1);
+:root[data-theme="liquidglass"] .seg-btn {
+  border-radius: 999px;
+  font-weight: 500;
+  letter-spacing: 0.15px;
+}
+
+:root[data-theme="liquidglass"] .seg-btn.active {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .seg-group {
+  background: rgba(0, 0, 0, 0.055);
+  box-shadow: inset 0 0.5px 1px rgba(0, 0, 0, 0.06);
+}
+
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .seg-btn.active {
+  background: #ffffff;
+  color: #1d1d1f;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 6px 20px rgba(18, 28, 48, 0.08);
+    0 1px 3px rgba(0, 0, 0, 0.12),
+    0 0.5px 1px rgba(0, 0, 0, 0.06);
 }
 
-:root[data-theme="liquidglass"][data-glass-scheme="light"] .tray-menu-card,
-:root[data-theme="liquidglass"][data-glass-scheme="light"] .custom-select-menu,
-:root[data-theme="liquidglass"][data-glass-scheme="light"] .close-modal-card {
-  background: rgba(248, 250, 255, 0.94);
-  border-color: rgba(25, 35, 55, 0.14);
-  color: #141821;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.98),
-    0 12px 30px rgba(18, 28, 48, 0.18);
+:root[data-theme="liquidglass"] .dock-select {
+  border-radius: 7px;
+  font-weight: 500;
+  background-color: rgba(255, 255, 255, 0.08);
+  border: 0.5px solid rgba(255, 255, 255, 0.1);
+  box-shadow: none;
 }
 
-:root[data-theme="liquidglass"][data-glass-scheme="light"] .top-nav-tabs .nav-item.active,
-:root[data-theme="liquidglass"][data-glass-scheme="light"] .seg-btn.active,
-:root[data-theme="liquidglass"][data-glass-scheme="light"] .qual-tile.active,
-:root[data-theme="liquidglass"][data-glass-scheme="light"] .stream-row.selected,
-:root[data-theme="liquidglass"][data-glass-scheme="light"] .action-btn.primary,
-:root[data-theme="liquidglass"][data-glass-scheme="light"] .dock-cta-btn,
-:root[data-theme="liquidglass"][data-glass-scheme="light"] .custom-select-opt.selected,
-:root[data-theme="liquidglass"][data-glass-scheme="light"] .mini-pill.active {
-  background: var(--mac-accent, #007aff);
-  color: var(--mac-accent-fg, #ffffff);
-  border-color: var(--mac-accent, #007aff);
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .dock-select {
+  background-color: #ffffff;
+  border: 0.5px solid rgba(0, 0, 0, 0.14);
+  color: #1d1d1f;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.06);
+}
+
+:root[data-theme="liquidglass"] .switch-toggle {
+  width: 36px;
+  height: 20px;
+  border: none;
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.24);
+}
+
+:root[data-theme="liquidglass"][data-glass-scheme="light"] .switch-toggle:not(.on) {
+  background: rgba(0, 0, 0, 0.1);
+  box-shadow: inset 0 0.5px 1px rgba(0, 0, 0, 0.1);
+}
+
+:root[data-theme="liquidglass"] .switch-toggle::after {
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32);
+}
+
+:root[data-theme="liquidglass"] .switch-toggle.on {
+  background: var(--mac-accent);
+}
+
+:root[data-theme="liquidglass"] .switch-toggle.on::after {
+  transform: translateX(16px);
+  background: #ffffff;
+}
+
+/* Step 12: Transparent macOS Overlay Scrollbars */
+:root[data-theme="liquidglass"] ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+:root[data-theme="liquidglass"][data-glass-scheme="light"] ::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.2);
 }
 
 /* =========================

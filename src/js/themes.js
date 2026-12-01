@@ -1,4 +1,4 @@
-// Studio Theme & Surface Registry (Matching iD Interface 9-Theme System + macOS Liquid Glass)
+// Studio Theme & Surface Registry (10 Themes Matching Design System + macOS Liquid Glass)
 
 export const THEMES = [
   {
@@ -24,6 +24,12 @@ export const THEMES = [
     name: "Prism Studio",
     tag: "HIGH COLOR",
     swatches: ["#0a0b14", "#f43f8e", "#a855f7", "#06b6d4"],
+  },
+  {
+    id: "audient",
+    name: "Official Graphite",
+    tag: "GRAPHITE",
+    swatches: ["#23252b", "#a381f5", "#e0348c", "#4fd8be"],
   },
   {
     id: "vintage",
@@ -54,7 +60,7 @@ export const THEMES = [
     name: "Liquid Glass",
     tag: "MACOS AUTO",
     macosOnly: true,
-    swatches: ["#e9eef8", "#242834", "#0a84ff", "#64d2ff"],
+    swatches: ["#f5f5f7", "#262628", "#0a84ff", "#30d158"],
   },
 ];
 

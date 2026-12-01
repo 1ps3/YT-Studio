@@ -183,7 +183,7 @@ const actions = {
     invoke("resize_compact_window", { width }).catch(() => {});
   },
   async checkForUpdates(silent = false) {
-    const ver = store.appVersion || (await invoke("get_app_version").catch(() => "0.1.8"));
+    const ver = store.appVersion || (await invoke("get_app_version").catch(() => "0.1.9"));
     store.appVersion = ver;
     const res = await checkForGithubUpdate(ver, { isMac: isMacOS });
     store.updateInfo = res;
@@ -423,10 +423,19 @@ function showCloseModal() {
       </div>
     </div>
   `;
+  const onKeyDown = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      cleanup();
+    }
+  };
   const cleanup = () => {
+    window.removeEventListener("keydown", onKeyDown, true);
     backdrop.remove();
     closeModalEl = null;
   };
+  window.addEventListener("keydown", onKeyDown, true);
   backdrop.addEventListener("click", (e) => {
     if (e.target === backdrop) cleanup();
   });
@@ -588,7 +597,7 @@ store.hydrate().then(async () => {
   isPinnedCompact = store.getUiPref("pinnedCompact", true) !== false;
   btnPin.classList.toggle("active", isPinnedFull);
   btnPinCompact.classList.toggle("active", isPinnedCompact);
-  store.appVersion = await invoke("get_app_version").catch(() => "0.1.8");
+  store.appVersion = await invoke("get_app_version").catch(() => "0.1.9");
   store.emit("update", store.updateInfo);
   syncMaximizeBtn();
   setTimeout(() => actions.checkForUpdates(true), 4000);

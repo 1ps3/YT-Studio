@@ -259,6 +259,8 @@ class StudioStore {
   constructor() {
     this.options = { ...DEFAULT_OPTIONS };
     this.uiPrefs = {};
+    this._hydrated = false;
+    this._pendingUiPrefs = {};
     this.engineOverrides = { customBinDir: null };
     this.engineStatus = null;
     this.engineInstallState = null; // { running, component, stage, percent, message }
@@ -308,6 +310,11 @@ class StudioStore {
   saveUiPref(key, value) {
     this.uiPrefs = { ...this.uiPrefs, [key]: value };
     this.emit("prefs", this.uiPrefs);
+    if (!this._hydrated) {
+      // Buffer pre-hydration changes so startup never wipes saved disk prefs
+      this._pendingUiPrefs[key] = value;
+      return;
+    }
     clearTimeout(this._savePrefsTimer);
     this._savePrefsTimer = setTimeout(() => {
       invoke("save_ui_prefs", { prefs: this.uiPrefs }).catch(() => {});
@@ -418,12 +425,21 @@ class StudioStore {
     ]);
 
     if (cfg) {
-      this.uiPrefs = cfg.uiPrefs && typeof cfg.uiPrefs === "object" ? cfg.uiPrefs : {};
+      const loaded = cfg.uiPrefs && typeof cfg.uiPrefs === "object" ? cfg.uiPrefs : {};
+      const hasPending = Object.keys(this._pendingUiPrefs).length > 0;
+      this.uiPrefs = { ...loaded, ...this._pendingUiPrefs };
+      this._pendingUiPrefs = {};
+      this._hydrated = true;
+      if (hasPending) {
+        invoke("save_ui_prefs", { prefs: this.uiPrefs }).catch(() => {});
+      }
       this.engineOverrides = cfg.engineOverrides || { customBinDir: null };
       if (cfg.defaultOptions) {
         this.options = { ...DEFAULT_OPTIONS, ...cfg.defaultOptions };
       }
       if (q) q.maxConcurrent = cfg.maxConcurrent || q.maxConcurrent || 2;
+    } else {
+      this._hydrated = true;
     }
     if (eng) this.setEngineStatus(eng);
     if (q) this.setQueue(q);
