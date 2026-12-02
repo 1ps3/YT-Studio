@@ -1080,7 +1080,7 @@ pub fn run() {
                     let pinned = saved_ui_prefs
                         .get("pinnedCompact")
                         .and_then(|v| v.as_bool())
-                        .unwrap_or(true);
+                        .unwrap_or(false);
                     let _ = window.set_always_on_top(pinned);
 
                     if let (Some(sx), Some(sy)) = (saved_layout.compact.x, saved_layout.compact.y) {

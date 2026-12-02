@@ -36,7 +36,7 @@ export function createCompactWidget(container, store, actions) {
           <span class="tag-pill" id="cmpRecipePill">1080P · MP4</span>
         </div>
         <div class="cmp-win-btns">
-          <button type="button" id="btnPinCompact" class="icon-btn active" title="Pinned (Always on Top)">
+          <button type="button" id="btnPinCompact" class="icon-btn" title="Pin Always on Top">
             <svg class="pin-svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
               <path d="M9.5 2.5L13.5 6.5L11 9L11.5 11.5L9.5 13.5L6.5 10.5L2.5 13.5L5.5 9.5L2.5 6.5L4.5 4.5L7 5L9.5 2.5Z" />
             </svg>

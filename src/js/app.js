@@ -5,6 +5,7 @@ import { store, formatSpeed, extractUrls } from "./store.js";
 import { applyThemeToDocument } from "./themes.js";
 import { checkForGithubUpdate, triggerAppUpdate } from "./updater.js";
 import { initCustomSelects } from "./components/select.js";
+import { initStudioMicroInteractions } from "./components/micro-interactions.js";
 import { createCaptureView } from "./views/capture.js";
 import { createOutputDock } from "./views/output-dock.js";
 import { createQueueView } from "./views/queue.js";
@@ -26,7 +27,7 @@ if (isMacOS) applyThemeToDocument("liquidglass");
 
 let isFullMode = true;
 let isPinnedFull = false;
-let isPinnedCompact = true;
+let isPinnedCompact = false;
 let isModeSwitching = false;
 let closeModalEl = null;
 
@@ -44,6 +45,7 @@ const dropOverlay = document.getElementById("dropOverlay");
 const toastStack = document.getElementById("toastStack");
 
 initCustomSelects();
+initStudioMicroInteractions();
 
 function toast(message, isError = false) {
   const el = document.createElement("div");
@@ -594,10 +596,10 @@ store.hydrate().then(async () => {
   const theme = store.getUiPref("theme", isMacOS ? "liquidglass" : "obsidian");
   applyThemeToDocument(theme);
   isPinnedFull = Boolean(store.getUiPref("pinned", false));
-  isPinnedCompact = store.getUiPref("pinnedCompact", true) !== false;
+  isPinnedCompact = Boolean(store.getUiPref("pinnedCompact", false));
   btnPin.classList.toggle("active", isPinnedFull);
   btnPinCompact.classList.toggle("active", isPinnedCompact);
-  store.appVersion = await invoke("get_app_version").catch(() => "0.1.9");
+  store.appVersion = await invoke("get_app_version").catch(() => "0.1.10");
   store.emit("update", store.updateInfo);
   syncMaximizeBtn();
   setTimeout(() => actions.checkForUpdates(true), 4000);

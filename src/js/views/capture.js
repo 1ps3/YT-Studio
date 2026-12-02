@@ -542,7 +542,7 @@ export function createCaptureView(container, store, actions) {
     const inspected = store.inspected?.kind === "video" ? store.inspected : null;
     const maxAvailH = inspected?.availableHeights?.[0] || 99999;
 
-    const glow = isAudio ? "#2dd4bf" : isVideoOnly ? "#a832f5" : "#ec2f8c";
+    const glow = isAudio ? "var(--glow-teal)" : isVideoOnly ? "var(--glow-purple)" : "var(--glow-pink)";
     styleCard.style.setProperty("--card-glow", glow);
 
     const modeTabs = `
