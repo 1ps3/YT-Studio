@@ -45,18 +45,17 @@ where
         // Portable mode: download new exe next to current exe, swap & relaunch automatically
         if !in_prog_files && is_allowed_download_url(&portable_url) {
             let new_exe = cur_dir.join(format!("{APP_SLUG}.exe.update"));
-            let url_esc = portable_url.replace('\'', "''");
-            let out_esc = new_exe.to_string_lossy().replace('\'', "''");
+            let url_val = portable_url.clone();
+            let out_val = new_exe.to_string_lossy().into_owned();
             let dl = tokio::task::spawn_blocking(move || {
                 std::process::Command::new("powershell")
+                    .env("UPD_URL", &url_val)
+                    .env("UPD_OUT", &out_val)
                     .args([
                         "-NoProfile",
                         "-NonInteractive",
                         "-Command",
-                        &format!(
-                            "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri '{}' -OutFile '{}'",
-                            url_esc, out_esc
-                        ),
+                        "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri $env:UPD_URL -OutFile $env:UPD_OUT",
                     ])
                     .creation_flags(CREATE_NO_WINDOW)
                     .status()
@@ -84,23 +83,22 @@ where
             let cur_clean = cur_exe
                 .to_string_lossy()
                 .trim_start_matches(r"\\?\")
-                .replace('\'', "''");
+                .to_string();
             let new_clean = new_exe
                 .to_string_lossy()
                 .trim_start_matches(r"\\?\")
-                .replace('\'', "''");
-            let ps_script = format!(
-                "for ($i=0; $i -lt 10; $i++) {{ Start-Sleep -Milliseconds 400; try {{ Move-Item -Force -LiteralPath '{}' -Destination '{}' -ErrorAction Stop; break }} catch {{}} }}; Start-Process -FilePath '{}'",
-                new_clean, cur_clean, cur_clean
-            );
+                .to_string();
+            let ps_script = "for ($i=0; $i -lt 10; $i++) { Start-Sleep -Milliseconds 400; try { Move-Item -Force -LiteralPath $env:UPD_NEW -Destination $env:UPD_CUR -ErrorAction Stop; break } catch {} }; Start-Process -FilePath $env:UPD_CUR";
             std::process::Command::new("powershell")
+                .env("UPD_NEW", &new_clean)
+                .env("UPD_CUR", &cur_clean)
                 .args([
                     "-NoProfile",
                     "-NonInteractive",
                     "-WindowStyle",
                     "Hidden",
                     "-Command",
-                    &ps_script,
+                    ps_script,
                 ])
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
@@ -114,18 +112,17 @@ where
         // Installed copy (Program Files): download & launch the NSIS installer directly
         if is_allowed_download_url(&setup_url) {
             let tmp_setup = std::env::temp_dir().join(format!("{APP_SLUG}-setup.exe"));
-            let url_esc = setup_url.replace('\'', "''");
-            let out_esc = tmp_setup.to_string_lossy().replace('\'', "''");
+            let url_val = setup_url.clone();
+            let out_val = tmp_setup.to_string_lossy().into_owned();
             let dl = tokio::task::spawn_blocking(move || {
                 std::process::Command::new("powershell")
+                    .env("UPD_URL", &url_val)
+                    .env("UPD_OUT", &out_val)
                     .args([
                         "-NoProfile",
                         "-NonInteractive",
                         "-Command",
-                        &format!(
-                            "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri '{}' -OutFile '{}'",
-                            url_esc, out_esc
-                        ),
+                        "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri $env:UPD_URL -OutFile $env:UPD_OUT",
                     ])
                     .creation_flags(CREATE_NO_WINDOW)
                     .status()
@@ -259,20 +256,56 @@ where
     }
 }
 
+#[cfg(target_os = "windows")]
+pub fn win32_shell_open(target: &str) -> Result<(), String> {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut c_void,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+    const SW_SHOWNORMAL: i32 = 1;
+    let op: Vec<u16> = std::ffi::OsStr::new("open")
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let file: Vec<u16> = std::ffi::OsStr::new(target)
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let res = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if res <= 32 {
+        return Err(format!("Failed to open target (ShellExecuteW code {res})"));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn open_external_url(url: String) -> Result<(), String> {
-    if !url.starts_with("https://") && !url.starts_with("http://") {
-        return Err("Only http/https URLs are allowed".into());
+    if (!url.starts_with("https://") && !url.starts_with("http://"))
+        || url.chars().any(|c| c.is_control())
+    {
+        return Err("Only clean http/https URLs without control characters are allowed".into());
     }
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &url])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| format!("Failed to open URL: {e}"))?;
+        win32_shell_open(&url)?;
     }
     #[cfg(target_os = "macos")]
     {

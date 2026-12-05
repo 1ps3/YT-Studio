@@ -19,6 +19,8 @@ pub const TRAY_MENU_H: f64 = 248.0;
 pub static CURRENT_WINDOW_IS_FULL: AtomicBool = AtomicBool::new(true);
 pub static WINDOW_LAYOUT_READY: AtomicBool = AtomicBool::new(false);
 pub static LAST_TRAY_BLUR_MS: AtomicU64 = AtomicU64::new(0);
+pub static UI_SURFACE_ACTIVE: AtomicBool = AtomicBool::new(true);
+pub static APP_EXITING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -370,30 +372,38 @@ pub fn validate_window_position(
     phys_w: i32,
     phys_h: i32,
 ) -> PhysicalPosition<i32> {
-    let Ok(monitors) = window.available_monitors() else {
-        return PhysicalPosition::new(x, y);
-    };
-    for m in &monitors {
-        let mp = m.position();
-        let ms = m.size();
-        let ml = mp.x;
-        let mt = mp.y;
-        let mr = ml + ms.width as i32;
-        let mb = mt + ms.height as i32;
-        let overlap_x = (x + phys_w).min(mr) - x.max(ml);
-        let overlap_y = (y + phys_h).min(mb) - y.max(mt);
-        if overlap_x >= 100 && overlap_y >= 60 {
-            return PhysicalPosition::new(x, y);
+    if let Ok(monitors) = window.available_monitors() {
+        let min_visible_w = phys_w.min(80).max(1);
+        let min_visible_h = phys_h.min(50).max(1);
+        for m in &monitors {
+            let mp = m.position();
+            let ms = m.size();
+            let ml = mp.x;
+            let mt = mp.y;
+            let mr = ml + ms.width as i32;
+            let mb = mt + ms.height as i32;
+            let overlap_x = (x + phys_w).min(mr) - x.max(ml);
+            let overlap_y = (y + phys_h).min(mb) - y.max(mt);
+            if overlap_x >= min_visible_w && overlap_y >= min_visible_h {
+                return PhysicalPosition::new(x, y);
+            }
+        }
+        if let Ok(Some(primary)) = window.primary_monitor() {
+            let mp = primary.position();
+            let ms = primary.size();
+            let max_x = mp.x + (ms.width as i32 - phys_w).max(0);
+            let max_y = mp.y + (ms.height as i32 - phys_h).max(0);
+            return PhysicalPosition::new(x.clamp(mp.x, max_x), y.clamp(mp.y, max_y));
+        }
+        if let Some(m) = monitors.first() {
+            let mp = m.position();
+            let ms = m.size();
+            let max_x = mp.x + (ms.width as i32 - phys_w).max(0);
+            let max_y = mp.y + (ms.height as i32 - phys_h).max(0);
+            return PhysicalPosition::new(x.clamp(mp.x, max_x), y.clamp(mp.y, max_y));
         }
     }
-    if let Some(m) = monitors.first() {
-        let mp = m.position();
-        let ms = m.size();
-        let cx = mp.x + ((ms.width as i32 - phys_w) / 2).max(20);
-        let cy = mp.y + ((ms.height as i32 - phys_h) / 2).max(20);
-        return PhysicalPosition::new(cx, cy);
-    }
-    PhysicalPosition::new(80, 80)
+    PhysicalPosition::new(x, y)
 }
 
 pub fn query_window_state(window: &tauri::WebviewWindow) -> WindowFrameState {
@@ -497,6 +507,7 @@ pub fn apply_window_bounds(snap: &WindowBoundsSnapshot, layout: &mut SavedWindow
 }
 
 pub fn hide_main_window_to_tray(app: &AppHandle) {
+    UI_SURFACE_ACTIVE.store(false, Ordering::Relaxed);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.hide();
     }
@@ -507,6 +518,7 @@ pub fn hide_main_window_to_tray(app: &AppHandle) {
 }
 
 pub fn show_main_window(app: &AppHandle) {
+    UI_SURFACE_ACTIVE.store(true, Ordering::Relaxed);
     #[cfg(target_os = "macos")]
     {
         let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);

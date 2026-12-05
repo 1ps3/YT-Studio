@@ -12,10 +12,12 @@ export function createSpeedWave(container) {
   const samples = new Array(maxSamples).fill(0);
   let peakRef = 4 * 1024 * 1024; // 4 MB/s baseline scale
   let accentHex = "#ec2f8c";
+  let lastIdleKey = null;
 
   function setAccent(hex) {
     accentHex = hex || "#ec2f8c";
-    draw();
+    lastIdleKey = null;
+    draw(true);
   }
 
   function pushSpeed(bytesPerSec) {
@@ -24,14 +26,27 @@ export function createSpeedWave(container) {
     samples.push(bps);
     const localMax = Math.max(...samples, 2 * 1024 * 1024);
     peakRef = peakRef * 0.85 + localMax * 0.15;
-    draw();
+    draw(false);
   }
 
-  function draw() {
+  function draw(force = false) {
+    // Pause canvas redraws whenever hidden, minimized, or inside a display:none pane/mode
+    if (document.hidden || container.offsetParent === null) return;
+
     const rect = container.getBoundingClientRect();
     const w = Math.max(120, Math.floor(rect.width));
     const h = Math.max(40, Math.floor(rect.height));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const isLightUi = document.documentElement.dataset.lightUi === "true";
+    const isMono = document.documentElement.dataset.theme === "mono";
+    const effectiveHex = isMono ? "#e4e4ea" : accentHex;
+
+    // Skip redundant silent idle redraws at the exact same dimensions & theme
+    const allZero = samples.every((v) => v <= 0);
+    const idleKey = allZero ? `${w}x${h}@${dpr}:${effectiveHex}:${isLightUi}` : null;
+    if (!force && idleKey && idleKey === lastIdleKey) return;
+    lastIdleKey = idleKey;
+
     if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
       canvas.width = w * dpr;
       canvas.height = h * dpr;
@@ -41,8 +56,8 @@ export function createSpeedWave(container) {
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, w, h);
 
-    // Subtle baseline grid
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+    // Theme-aware subtle baseline grid (never invisible on light themes)
+    ctx.strokeStyle = isLightUi ? "rgba(15, 20, 30, 0.08)" : "rgba(255, 255, 255, 0.05)";
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, h - 1);
@@ -66,8 +81,8 @@ export function createSpeedWave(container) {
 
     // Ambient gradient fill under curve
     const grad = ctx.createLinearGradient(0, padTop, 0, h);
-    grad.addColorStop(0, hexAlpha(accentHex, 0.42));
-    grad.addColorStop(1, hexAlpha(accentHex, 0.02));
+    grad.addColorStop(0, hexAlpha(effectiveHex, isLightUi ? 0.3 : 0.42));
+    grad.addColorStop(1, hexAlpha(effectiveHex, 0.02));
 
     ctx.beginPath();
     ctx.moveTo(pts[0].x, h - padBot);
@@ -98,7 +113,7 @@ export function createSpeedWave(container) {
       ctx.quadraticCurveTo(prev.x, prev.y, mx, (prev.y + p.y) * 0.5);
     }
     ctx.lineTo(last.x, last.y);
-    ctx.strokeStyle = hexAlpha(accentHex, 0.92);
+    ctx.strokeStyle = hexAlpha(effectiveHex, 0.92);
     ctx.lineWidth = 1.6;
     ctx.lineJoin = "round";
     ctx.stroke();
@@ -106,11 +121,15 @@ export function createSpeedWave(container) {
     ctx.restore();
   }
 
-  const ro = new ResizeObserver(() => draw());
+  const ro = new ResizeObserver(() => draw(false));
   ro.observe(container);
-  draw();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) draw(true);
+  });
+  window.addEventListener("system-color-scheme-changed", () => draw(true));
+  draw(true);
 
-  return { pushSpeed, setAccent, draw };
+  return { pushSpeed, setAccent, draw: () => draw(true) };
 }
 
 function hexAlpha(hex, alpha) {

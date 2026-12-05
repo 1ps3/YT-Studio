@@ -535,6 +535,129 @@ export function createCaptureView(container, store, actions) {
     });
   }
 
+  // Mount Style Card shell once so quick presets, mode seg, and 3 style tiles never lose hover/click state
+  styleCard.innerHTML = `
+    <div class="card-head" style="flex-wrap:wrap;gap:8px">
+      <span class="card-title">DOWNLOAD STYLE &amp; QUALITY</span>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        <div class="quick-presets-bar">
+          ${QUICK_PRESETS.map((p) => `<button type="button" class="mini-pill" data-qpreset="${p.id}">${p.label}</button>`).join("")}
+        </div>
+        <div class="seg-group" id="capQualModeSeg">
+          <button type="button" class="seg-btn active" data-qmode="presets">PRESETS</button>
+          <button type="button" class="seg-btn" data-qmode="streams">EXACT STREAMS</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="style-card-grid">
+      <button type="button" class="style-choice-btn" style="--choice-accent:#ec2f8c" data-style="video_audio">
+        <div class="style-choice-top">
+          <span class="style-choice-name">VIDEO + AUDIO</span>
+          <span class="style-choice-dot"></span>
+        </div>
+        <span class="style-choice-desc">Full muxed MP4, MKV or WebM</span>
+      </button>
+
+      <button type="button" class="style-choice-btn" style="--choice-accent:#2dd4bf" data-style="audio_only">
+        <div class="style-choice-top">
+          <span class="style-choice-name">AUDIO ONLY</span>
+          <span class="style-choice-dot"></span>
+        </div>
+        <span class="style-choice-desc">MP3, FLAC, WAV, M4A or Opus + tags</span>
+      </button>
+
+      <button type="button" class="style-choice-btn" style="--choice-accent:#a832f5" data-style="video_only">
+        <div class="style-choice-top">
+          <span class="style-choice-name">VIDEO ONLY</span>
+          <span class="style-choice-dot"></span>
+        </div>
+        <span class="style-choice-desc">Muted clean video stream for editing</span>
+      </button>
+    </div>
+
+    <div id="capStyleBody" style="display:flex;flex-direction:column;gap:11px"></div>
+  `;
+
+  const styleBody = styleCard.querySelector("#capStyleBody");
+  let lastStyleBodyKey = null;
+
+  styleCard.querySelectorAll("[data-qpreset]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const preset = QUICK_PRESETS.find((p) => p.id === b.dataset.qpreset);
+      if (!preset) return;
+      qualityMode = "presets";
+      store.updateOptions(preset.patch);
+    });
+  });
+
+  styleCard.querySelectorAll("[data-style]").forEach((b) => {
+    b.addEventListener("click", () => {
+      store.updateOptions({ style: b.dataset.style });
+    });
+  });
+
+  styleCard.querySelectorAll("[data-qmode]").forEach((b) => {
+    b.addEventListener("click", () => {
+      qualityMode = b.dataset.qmode;
+      if (qualityMode === "streams" && store.inspected?.kind === "video") {
+        store.updateOptions({ codecProfile: "custom_stream" }, false);
+      } else if (qualityMode === "presets" && store.options.codecProfile === "custom_stream") {
+        store.updateOptions({ codecProfile: "universal_h264" });
+      }
+      renderStyleCard();
+    });
+  });
+
+  styleBody.addEventListener("click", (ev) => {
+    if (ev.target?.closest?.("#btnStreamInspectNow")) {
+      runInspect();
+      return;
+    }
+    const qualBtn = ev.target?.closest?.("[data-qual]");
+    if (qualBtn) {
+      const patch = { qualityPreset: qualBtn.dataset.qual };
+      if (store.options.codecProfile === "custom_stream") patch.codecProfile = "universal_h264";
+      store.updateOptions(patch);
+      return;
+    }
+    const audBtn = ev.target?.closest?.("[data-audfmt]");
+    if (audBtn) {
+      store.updateOptions({ container: audBtn.dataset.audfmt });
+      return;
+    }
+    const contBtn = ev.target?.closest?.("[data-container]");
+    if (contBtn) {
+      store.updateOptions({ container: contBtn.dataset.container });
+      return;
+    }
+    const codecBtn = ev.target?.closest?.("[data-codec]");
+    if (codecBtn) {
+      store.updateOptions({ codecProfile: codecBtn.dataset.codec });
+      return;
+    }
+    const fpsBtn = ev.target?.closest?.("[data-fps]");
+    if (fpsBtn) {
+      const v = fpsBtn.dataset.fps ? Number(fpsBtn.dataset.fps) : null;
+      store.updateOptions({ fpsCap: v });
+      return;
+    }
+    const brBtn = ev.target?.closest?.("[data-br]");
+    if (brBtn) {
+      store.updateOptions({ audioBitrate: brBtn.dataset.br });
+      return;
+    }
+    const vidBtn = ev.target?.closest?.("[data-vid]");
+    if (vidBtn) {
+      store.updateOptions({ codecProfile: "custom_stream", customVideoFormatId: vidBtn.dataset.vid }, false);
+      return;
+    }
+    const aidBtn = ev.target?.closest?.("[data-aid]");
+    if (aidBtn) {
+      store.updateOptions({ codecProfile: "custom_stream", customAudioFormatId: aidBtn.dataset.aid }, false);
+    }
+  });
+
   function renderStyleCard() {
     const o = store.options;
     const isAudio = o.style === "audio_only";
@@ -545,291 +668,305 @@ export function createCaptureView(container, store, actions) {
     const glow = isAudio ? "var(--glow-teal)" : isVideoOnly ? "var(--glow-purple)" : "var(--glow-pink)";
     styleCard.style.setProperty("--card-glow", glow);
 
-    const modeTabs = `
-      <div class="seg-group" id="capQualModeSeg">
-        <button type="button" class="seg-btn ${qualityMode === "presets" ? "active" : ""}" data-qmode="presets">PRESETS</button>
-        <button type="button" class="seg-btn ${qualityMode === "streams" ? "active" : ""}" data-qmode="streams">EXACT STREAMS</button>
-      </div>
-    `;
+    // Sync persistent header controls in place
+    styleCard.querySelectorAll("[data-qpreset]").forEach((btn) => {
+      const p = QUICK_PRESETS.find((x) => x.id === btn.dataset.qpreset);
+      const isMatch =
+        p &&
+        o.style === p.patch.style &&
+        o.container === p.patch.container &&
+        (p.patch.style === "audio_only"
+          ? o.audioBitrate === p.patch.audioBitrate
+          : o.qualityPreset === p.patch.qualityPreset && o.codecProfile === p.patch.codecProfile);
+      btn.classList.toggle("active", Boolean(isMatch));
+    });
 
-    let bodyHtml = "";
-    if (qualityMode === "streams") {
-      if (!inspected) {
-        bodyHtml = `
-          <div class="empty-state" style="min-height:140px;padding:18px">
-            <div class="micro-label">EXACT STREAM PICKER</div>
-            <p>Inspect a YouTube video URL above to pick individual video &amp; audio stream IDs (AV1, VP9, H.264, HDR, Opus, AAC).</p>
-            <button type="button" class="action-btn sm primary" id="btnStreamInspectNow" style="margin-top:6px">INSPECT CURRENT URL</button>
+    styleCard.querySelectorAll("[data-qmode]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.qmode === qualityMode);
+    });
+
+    styleCard.querySelectorAll("[data-style]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.style === o.style);
+    });
+
+    const isLossless = isAudio && (o.container === "flac" || o.container === "wav");
+    const bodyKey =
+      qualityMode === "streams"
+        ? `streams:${o.style}:${inspected ? inspected.url : "none"}`
+        : isAudio
+        ? `audio:${isLossless ? "lossless" : "lossy"}`
+        : "video";
+
+    if (bodyKey !== lastStyleBodyKey) {
+      lastStyleBodyKey = bodyKey;
+      if (qualityMode === "streams") {
+        if (!inspected) {
+          styleBody.innerHTML = `
+            <div class="empty-state" style="min-height:140px;padding:18px">
+              <div class="micro-label">EXACT STREAM PICKER</div>
+              <p>Inspect a YouTube video URL above to pick individual video &amp; audio stream IDs (AV1, VP9, H.264, HDR, Opus, AAC).</p>
+              <button type="button" class="action-btn sm primary" id="btnStreamInspectNow" style="margin-top:6px">INSPECT CURRENT URL</button>
+            </div>
+          `;
+        } else {
+          const vRows = (inspected.videoStreams || [])
+            .slice(0, 24)
+            .map((s) => {
+              const res = s.height ? `${s.height}p${s.fps >= 48 ? Math.round(s.fps) : ""}` : s.formatNote || "VIDEO";
+              return `
+                <button type="button" class="stream-row" data-vid="${esc(s.formatId)}">
+                  <span class="stream-row-left">
+                    <span class="stream-id-tag">${esc(s.formatId)}</span>
+                    <strong>${esc(res)}</strong>
+                    <span>${esc(s.codecLabel)}${s.isHdr ? " HDR" : ""}</span>
+                  </span>
+                  <span class="stream-mono">${s.filesize ? formatBytes(s.filesize) : s.tbr ? `${Math.round(s.tbr)}k` : "—"}</span>
+                </button>
+              `;
+            })
+            .join("");
+
+          const aRows = (inspected.audioStreams || [])
+            .slice(0, 16)
+            .map((s) => {
+              const ch = s.audioChannels ? `${s.audioChannels}ch` : "";
+              return `
+                <button type="button" class="stream-row" data-aid="${esc(s.formatId)}">
+                  <span class="stream-row-left">
+                    <span class="stream-id-tag">${esc(s.formatId)}</span>
+                    <strong>${esc(s.codecLabel)}</strong>
+                    <span>${s.abr ? `${Math.round(s.abr)}k` : ""} ${ch} ${s.language ? `· ${esc(s.language)}` : ""}</span>
+                  </span>
+                  <span class="stream-mono">${s.filesize ? formatBytes(s.filesize) : "—"}</span>
+                </button>
+              `;
+            })
+            .join("");
+
+          styleBody.innerHTML = `
+            <div class="stream-picker-grid">
+              ${
+                !isAudio
+                  ? `<div class="stream-col">
+                      <div class="micro-label" style="padding:2px 4px">VIDEO STREAMS (${inspected.videoStreams.length})</div>
+                      ${vRows || '<div class="micro-label" style="padding:8px">No video streams</div>'}
+                    </div>`
+                  : ""
+              }
+              ${
+                !isVideoOnly
+                  ? `<div class="stream-col" ${isAudio ? 'style="grid-column:1 / -1"' : ""}>
+                      <div class="micro-label" style="padding:2px 4px">AUDIO STREAMS (${inspected.audioStreams.length})</div>
+                      ${aRows || '<div class="micro-label" style="padding:8px">No audio streams</div>'}
+                    </div>`
+                  : ""
+              }
+            </div>
+            <div class="inline-controls-row">
+              <span class="micro-label">CONTAINER</span>
+              <div class="seg-group" id="capContainerSeg">
+                ${(isAudio ? ["mp3", "flac", "wav", "m4a", "opus"] : ["mp4", "mkv", "webm"])
+                  .map((c) => `<button type="button" class="seg-btn" data-container="${c}">${c.toUpperCase()}</button>`)
+                  .join("")}
+              </div>
+            </div>
+          `;
+        }
+      } else if (isAudio) {
+        styleBody.innerHTML = `
+          <div class="micro-label">AUDIO FORMAT</div>
+          <div class="quality-grid">
+            ${AUDIO_FORMATS.map(
+              (f) => `
+                <button type="button" class="qual-tile" data-audfmt="${f.id}">
+                  <span class="qual-tile-main">${f.label}</span>
+                  <span class="qual-tile-sub">${f.sub}</span>
+                </button>
+              `
+            ).join("")}
+          </div>
+          <div class="inline-controls-row">
+            <div class="ctrl-cluster">
+              <span class="micro-label">QUALITY</span>
+              <div class="seg-group" id="capBitrateSeg">
+                ${
+                  isLossless
+                    ? `<button type="button" class="seg-btn active" disabled>LOSSLESS SOURCE</button>`
+                    : AUDIO_BITRATES.map(
+                        (b) => `<button type="button" class="seg-btn" data-br="${b.id}">${b.label}</button>`
+                      ).join("")
+                }
+              </div>
+            </div>
+            <span class="tag-pill accent-amber" id="capWavWarn" hidden>WAV SKIPS EMBEDDED ART</span>
           </div>
         `;
       } else {
-        const vRows = (inspected.videoStreams || [])
-          .slice(0, 24)
-          .map((s) => {
-            const sel = o.customVideoFormatId === s.formatId && o.codecProfile === "custom_stream";
-            const res = s.height ? `${s.height}p${s.fps >= 48 ? Math.round(s.fps) : ""}` : s.formatNote || "VIDEO";
-            return `
-              <button type="button" class="stream-row ${sel ? "selected" : ""}" data-vid="${esc(s.formatId)}">
-                <span class="stream-row-left">
-                  <span class="stream-id-tag">${esc(s.formatId)}</span>
-                  <strong>${esc(res)}</strong>
-                  <span>${esc(s.codecLabel)}${s.isHdr ? " HDR" : ""}</span>
-                </span>
-                <span class="stream-mono">${s.filesize ? formatBytes(s.filesize) : s.tbr ? `${Math.round(s.tbr)}k` : "—"}</span>
-              </button>
-            `;
-          })
-          .join("");
-
-        const aRows = (inspected.audioStreams || [])
-          .slice(0, 16)
-          .map((s) => {
-            const sel = o.customAudioFormatId === s.formatId && o.codecProfile === "custom_stream";
-            const ch = s.audioChannels ? `${s.audioChannels}ch` : "";
-            return `
-              <button type="button" class="stream-row ${sel ? "selected" : ""}" data-aid="${esc(s.formatId)}">
-                <span class="stream-row-left">
-                  <span class="stream-id-tag">${esc(s.formatId)}</span>
-                  <strong>${esc(s.codecLabel)}</strong>
-                  <span>${s.abr ? `${Math.round(s.abr)}k` : ""} ${ch} ${s.language ? `· ${esc(s.language)}` : ""}</span>
-                </span>
-                <span class="stream-mono">${s.filesize ? formatBytes(s.filesize) : "—"}</span>
-              </button>
-            `;
-          })
-          .join("");
-
-        bodyHtml = `
-          <div class="stream-picker-grid">
-            ${
-              !isAudio
-                ? `<div class="stream-col">
-                    <div class="micro-label" style="padding:2px 4px">VIDEO STREAMS (${inspected.videoStreams.length})</div>
-                    ${vRows || '<div class="micro-label" style="padding:8px">No video streams</div>'}
-                  </div>`
-                : ""
-            }
-            ${
-              !isVideoOnly
-                ? `<div class="stream-col" ${isAudio ? 'style="grid-column:1 / -1"' : ""}>
-                    <div class="micro-label" style="padding:2px 4px">AUDIO STREAMS (${inspected.audioStreams.length})</div>
-                    ${aRows || '<div class="micro-label" style="padding:8px">No audio streams</div>'}
-                  </div>`
-                : ""
-            }
+        styleBody.innerHTML = `
+          <div class="micro-label">VIDEO RESOLUTION CAP</div>
+          <div class="quality-grid">
+            ${VIDEO_QUALITIES.map(
+              (q) => `
+                <button type="button" class="qual-tile" data-qual="${q.id}">
+                  <span class="qual-tile-main">${q.label}</span>
+                  <span class="qual-tile-sub" data-qual-sub="${q.id}">${q.sub}</span>
+                </button>
+              `
+            ).join("")}
           </div>
+
           <div class="inline-controls-row">
-            <span class="micro-label">CONTAINER</span>
-            <div class="seg-group" id="capContainerSeg">
-              ${(isAudio ? ["mp3", "flac", "wav", "m4a", "opus"] : ["mp4", "mkv", "webm"])
-                .map(
-                  (c) => `<button type="button" class="seg-btn ${o.container === c ? "active" : ""}" data-container="${c}">${c.toUpperCase()}</button>`
-                )
-                .join("")}
+            <div class="ctrl-cluster">
+              <span class="micro-label">CONTAINER</span>
+              <div class="seg-group" id="capContainerSeg">
+                ${["mp4", "mkv", "webm"]
+                  .map((c) => `<button type="button" class="seg-btn" data-container="${c}">${c.toUpperCase()}</button>`)
+                  .join("")}
+              </div>
+            </div>
+
+            <div class="ctrl-cluster">
+              <span class="micro-label">CODEC</span>
+              <div class="seg-group" id="capCodecSeg">
+                <button type="button" class="seg-btn" data-codec="universal_h264" title="Best compatibility with Windows, macOS, Premiere &amp; phones">H.264 UNIVERSAL</button>
+                <button type="button" class="seg-btn" data-codec="best_modern" title="Highest efficiency &amp; 4K HDR (AV1 / VP9 + Opus)">BEST AV1 · VP9</button>
+              </div>
+            </div>
+
+            <div class="ctrl-cluster">
+              <span class="micro-label">FPS</span>
+              <div class="seg-group" id="capFpsSeg">
+                <button type="button" class="seg-btn" data-fps="">ANY</button>
+                <button type="button" class="seg-btn" data-fps="60">60</button>
+                <button type="button" class="seg-btn" data-fps="30">30</button>
+              </div>
             </div>
           </div>
         `;
       }
-    } else if (isAudio) {
-      const isLossless = o.container === "flac" || o.container === "wav";
-      bodyHtml = `
-        <div class="micro-label">AUDIO FORMAT</div>
-        <div class="quality-grid">
-          ${AUDIO_FORMATS.map(
-            (f) => `
-              <button type="button" class="qual-tile ${o.container === f.id ? "active" : ""}" data-audfmt="${f.id}">
-                <span class="qual-tile-main">${f.label}</span>
-                <span class="qual-tile-sub">${f.sub}</span>
-              </button>
-            `
-          ).join("")}
-        </div>
-        <div class="inline-controls-row">
-          <div class="ctrl-cluster">
-            <span class="micro-label">QUALITY</span>
-            <div class="seg-group" id="capBitrateSeg">
-              ${
-                isLossless
-                  ? `<button type="button" class="seg-btn active" disabled>LOSSLESS SOURCE</button>`
-                  : AUDIO_BITRATES.map(
-                      (b) => `<button type="button" class="seg-btn ${o.audioBitrate === b.id ? "active" : ""}" data-br="${b.id}">${b.label}</button>`
-                    ).join("")
-              }
-            </div>
-          </div>
-          ${o.container === "wav" ? `<span class="tag-pill accent-amber">WAV SKIPS EMBEDDED ART</span>` : ""}
-        </div>
-      `;
-    } else {
-      bodyHtml = `
-        <div class="micro-label">VIDEO RESOLUTION CAP</div>
-        <div class="quality-grid">
-          ${VIDEO_QUALITIES.map((q) => {
-            const unavailable = q.id !== "best" && inspected && Number(q.id) > maxAvailH;
-            const est = estimateSizeForHeight(inspected, q.id, o.style);
-            const active = o.codecProfile !== "custom_stream" && o.qualityPreset === q.id;
-            return `
-              <button type="button" class="qual-tile ${active ? "active" : ""} ${unavailable ? "unavailable" : ""}" data-qual="${q.id}" title="${unavailable ? "Higher than inspected video max resolution" : `Cap at ${q.label}`}">
-                <span class="qual-tile-main">${q.label}</span>
-                <span class="qual-tile-sub">${est || (unavailable ? "N/A" : q.sub)}</span>
-              </button>
-            `;
-          }).join("")}
-        </div>
-
-        <div class="inline-controls-row">
-          <div class="ctrl-cluster">
-            <span class="micro-label">CONTAINER</span>
-            <div class="seg-group" id="capContainerSeg">
-              ${["mp4", "mkv", "webm"]
-                .map(
-                  (c) => `<button type="button" class="seg-btn ${o.container === c ? "active" : ""}" data-container="${c}">${c.toUpperCase()}</button>`
-                )
-                .join("")}
-            </div>
-          </div>
-
-          <div class="ctrl-cluster">
-            <span class="micro-label">CODEC</span>
-            <div class="seg-group" id="capCodecSeg">
-              <button type="button" class="seg-btn ${o.codecProfile === "universal_h264" ? "active" : ""}" data-codec="universal_h264" title="Best compatibility with Windows, macOS, Premiere &amp; phones">H.264 UNIVERSAL</button>
-              <button type="button" class="seg-btn ${o.codecProfile === "best_modern" ? "active" : ""}" data-codec="best_modern" title="Highest efficiency &amp; 4K HDR (AV1 / VP9 + Opus)">BEST AV1 · VP9</button>
-            </div>
-          </div>
-
-          <div class="ctrl-cluster">
-            <span class="micro-label">FPS</span>
-            <div class="seg-group" id="capFpsSeg">
-              <button type="button" class="seg-btn ${!o.fpsCap ? "active" : ""}" data-fps="">ANY</button>
-              <button type="button" class="seg-btn ${o.fpsCap === 60 ? "active" : ""}" data-fps="60">60</button>
-              <button type="button" class="seg-btn ${o.fpsCap === 30 ? "active" : ""}" data-fps="30">30</button>
-            </div>
-          </div>
-        </div>
-      `;
     }
 
-    styleCard.innerHTML = `
-      <div class="card-head" style="flex-wrap:wrap;gap:8px">
-        <span class="card-title">DOWNLOAD STYLE &amp; QUALITY</span>
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-          <div class="quick-presets-bar">
-            ${QUICK_PRESETS.map((p) => {
-              const isMatch =
-                o.style === p.patch.style &&
-                o.container === p.patch.container &&
-                (p.patch.style === "audio_only"
-                  ? o.audioBitrate === p.patch.audioBitrate
-                  : o.qualityPreset === p.patch.qualityPreset && o.codecProfile === p.patch.codecProfile);
-              return `<button type="button" class="mini-pill ${isMatch ? "active" : ""}" data-qpreset="${p.id}">${p.label}</button>`;
-            }).join("")}
-          </div>
-          ${modeTabs}
+    // Sync active states & dynamic subtitles in place (zero DOM teardown!)
+    if (qualityMode === "streams") {
+      styleBody.querySelectorAll("[data-vid]").forEach((btn) => {
+        btn.classList.toggle("selected", o.codecProfile === "custom_stream" && o.customVideoFormatId === btn.dataset.vid);
+      });
+      styleBody.querySelectorAll("[data-aid]").forEach((btn) => {
+        btn.classList.toggle("selected", o.codecProfile === "custom_stream" && o.customAudioFormatId === btn.dataset.aid);
+      });
+      styleBody.querySelectorAll("[data-container]").forEach((btn) => {
+        btn.classList.toggle("active", o.container === btn.dataset.container);
+      });
+    } else if (isAudio) {
+      styleBody.querySelectorAll("[data-audfmt]").forEach((btn) => {
+        btn.classList.toggle("active", o.container === btn.dataset.audfmt);
+      });
+      styleBody.querySelectorAll("[data-br]").forEach((btn) => {
+        btn.classList.toggle("active", o.audioBitrate === btn.dataset.br);
+      });
+      const wavWarn = styleBody.querySelector("#capWavWarn");
+      if (wavWarn) wavWarn.hidden = o.container !== "wav";
+    } else {
+      styleBody.querySelectorAll("[data-qual]").forEach((btn) => {
+        const q = VIDEO_QUALITIES.find((x) => x.id === btn.dataset.qual);
+        if (!q) return;
+        const unavailable = q.id !== "best" && inspected && Number(q.id) > maxAvailH;
+        const est = estimateSizeForHeight(inspected, q.id, o.style);
+        const active = o.codecProfile !== "custom_stream" && o.qualityPreset === q.id;
+        btn.classList.toggle("active", active);
+        btn.classList.toggle("unavailable", Boolean(unavailable));
+        btn.title = unavailable ? "Higher than inspected video max resolution" : `Cap at ${q.label}`;
+        const subEl = btn.querySelector("[data-qual-sub]");
+        if (subEl) subEl.textContent = est || (unavailable ? "N/A" : q.sub);
+      });
+      styleBody.querySelectorAll("[data-container]").forEach((btn) => {
+        btn.classList.toggle("active", o.container === btn.dataset.container);
+      });
+      styleBody.querySelectorAll("[data-codec]").forEach((btn) => {
+        btn.classList.toggle("active", o.codecProfile === btn.dataset.codec);
+      });
+      styleBody.querySelectorAll("[data-fps]").forEach((btn) => {
+        const fpsVal = btn.dataset.fps ? Number(btn.dataset.fps) : null;
+        btn.classList.toggle("active", (o.fpsCap || null) === fpsVal);
+      });
+    }
+  }
+
+  // Mount Trim Card shell once so #togTrim & #togForceKf switches glide smoothly in place
+  trimCard.innerHTML = `
+    <div class="card-head">
+      <div style="display:flex;align-items:center;gap:10px">
+        <span class="card-title">CLIP / TIME-RANGE TRIM</span>
+        <span class="tag-pill accent-amber" id="trimRangeBadge" hidden>00:00:00 → END</span>
+      </div>
+      <button type="button" class="switch-toggle" id="togTrim" title="Enable Clip Range Trim"></button>
+    </div>
+    <div id="capTrimBody" style="display:flex;flex-direction:column;gap:11px" hidden>
+      <div id="capClipSliderSlot"></div>
+      <div class="clip-inputs-row">
+        <div class="ctrl-cluster">
+          <span class="micro-label">START</span>
+          <input type="text" id="trimStartInput" class="studio-input clip-time-input" placeholder="00:00:00" />
+        </div>
+        <div class="ctrl-cluster">
+          <span class="micro-label">END</span>
+          <input type="text" id="trimEndInput" class="studio-input clip-time-input" placeholder="00:01:00" />
+        </div>
+        <span class="tag-pill" id="trimLenBadge" hidden></span>
+        <div class="ctrl-cluster" style="margin-left:auto">
+          <span class="micro-label" title="Re-encodes cut points for exact frame accuracy (slower)">FRAME-ACCURATE</span>
+          <button type="button" class="switch-toggle" id="togForceKf"></button>
         </div>
       </div>
+      <div id="capTrimChaptersSlot"></div>
+    </div>
+  `;
 
-      <div class="style-card-grid">
-        <button type="button" class="style-choice-btn ${o.style === "video_audio" ? "active" : ""}" style="--choice-accent:#ec2f8c" data-style="video_audio">
-          <div class="style-choice-top">
-            <span class="style-choice-name">VIDEO + AUDIO</span>
-            <span class="style-choice-dot"></span>
-          </div>
-          <span class="style-choice-desc">Full muxed MP4, MKV or WebM</span>
-        </button>
+  const trimRangeBadge = trimCard.querySelector("#trimRangeBadge");
+  const togTrim = trimCard.querySelector("#togTrim");
+  const trimBody = trimCard.querySelector("#capTrimBody");
+  const clipSliderSlot = trimCard.querySelector("#capClipSliderSlot");
+  const trimStartInput = trimCard.querySelector("#trimStartInput");
+  const trimEndInput = trimCard.querySelector("#trimEndInput");
+  const trimLenBadge = trimCard.querySelector("#trimLenBadge");
+  const togForceKf = trimCard.querySelector("#togForceKf");
+  const trimChaptersSlot = trimCard.querySelector("#capTrimChaptersSlot");
+  let lastTrimSliderKey = null;
 
-        <button type="button" class="style-choice-btn ${o.style === "audio_only" ? "active" : ""}" style="--choice-accent:#2dd4bf" data-style="audio_only">
-          <div class="style-choice-top">
-            <span class="style-choice-name">AUDIO ONLY</span>
-            <span class="style-choice-dot"></span>
-          </div>
-          <span class="style-choice-desc">MP3, FLAC, WAV, M4A or Opus + tags</span>
-        </button>
+  togTrim.addEventListener("click", () => {
+    const next = !store.options.trimEnabled;
+    togTrim.classList.toggle("on", next);
+    store.updateOptions({ trimEnabled: next }, false);
+  });
 
-        <button type="button" class="style-choice-btn ${o.style === "video_only" ? "active" : ""}" style="--choice-accent:#a832f5" data-style="video_only">
-          <div class="style-choice-top">
-            <span class="style-choice-name">VIDEO ONLY</span>
-            <span class="style-choice-dot"></span>
-          </div>
-          <span class="style-choice-desc">Muted clean video stream for editing</span>
-        </button>
-      </div>
+  trimStartInput.addEventListener("change", (ev) => {
+    store.updateOptions({ trimStart: ev.target.value.trim() || "00:00:00" }, false);
+  });
 
-      ${bodyHtml}
-    `;
+  trimEndInput.addEventListener("change", (ev) => {
+    store.updateOptions({ trimEnd: ev.target.value.trim() || null }, false);
+  });
 
-    // Wire style buttons & quick presets
-    styleCard.querySelectorAll("[data-qpreset]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const preset = QUICK_PRESETS.find((p) => p.id === b.dataset.qpreset);
-        if (!preset) return;
-        qualityMode = "presets";
-        store.updateOptions(preset.patch);
-      });
-    });
+  togForceKf.addEventListener("click", () => {
+    const next = !store.options.forceKeyframes;
+    togForceKf.classList.toggle("on", next);
+    store.updateOptions({ forceKeyframes: next }, false);
+  });
 
-    styleCard.querySelectorAll("[data-style]").forEach((b) => {
-      b.addEventListener("click", () => {
-        store.updateOptions({ style: b.dataset.style });
-      });
-    });
-
-    styleCard.querySelectorAll("[data-qmode]").forEach((b) => {
-      b.addEventListener("click", () => {
-        qualityMode = b.dataset.qmode;
-        if (qualityMode === "streams" && store.inspected?.kind === "video") {
-          store.updateOptions({ codecProfile: "custom_stream" }, false);
-        } else if (qualityMode === "presets" && store.options.codecProfile === "custom_stream") {
-          store.updateOptions({ codecProfile: "universal_h264" });
-        }
-        renderStyleCard();
-      });
-    });
-
-    styleCard.querySelector("#btnStreamInspectNow")?.addEventListener("click", runInspect);
-
-    styleCard.querySelectorAll("[data-qual]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const patch = { qualityPreset: b.dataset.qual };
-        if (store.options.codecProfile === "custom_stream") patch.codecProfile = "universal_h264";
-        store.updateOptions(patch);
-      });
-    });
-
-    styleCard.querySelectorAll("[data-audfmt]").forEach((b) => {
-      b.addEventListener("click", () => store.updateOptions({ container: b.dataset.audfmt }));
-    });
-
-    styleCard.querySelectorAll("[data-container]").forEach((b) => {
-      b.addEventListener("click", () => store.updateOptions({ container: b.dataset.container }));
-    });
-
-    styleCard.querySelectorAll("[data-codec]").forEach((b) => {
-      b.addEventListener("click", () => store.updateOptions({ codecProfile: b.dataset.codec }));
-    });
-
-    styleCard.querySelectorAll("[data-fps]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const v = b.dataset.fps ? Number(b.dataset.fps) : null;
-        store.updateOptions({ fpsCap: v });
-      });
-    });
-
-    styleCard.querySelectorAll("[data-br]").forEach((b) => {
-      b.addEventListener("click", () => store.updateOptions({ audioBitrate: b.dataset.br }));
-    });
-
-    styleCard.querySelectorAll("[data-vid]").forEach((b) => {
-      b.addEventListener("click", () => {
-        store.updateOptions({ codecProfile: "custom_stream", customVideoFormatId: b.dataset.vid }, false);
-      });
-    });
-
-    styleCard.querySelectorAll("[data-aid]").forEach((b) => {
-      b.addEventListener("click", () => {
-        store.updateOptions({ codecProfile: "custom_stream", customAudioFormatId: b.dataset.aid }, false);
-      });
-    });
-  }
+  trimChaptersSlot.addEventListener("click", (ev) => {
+    const btn = ev.target?.closest?.("[data-chidx]");
+    if (!btn) return;
+    const inspected = store.inspected?.kind === "video" ? store.inspected : null;
+    const ch = inspected?.chapters?.[Number(btn.dataset.chidx)];
+    if (!ch) return;
+    store.updateOptions(
+      {
+        trimStart: formatTimestamp(ch.startTime),
+        trimEnd: formatTimestamp(ch.endTime),
+      },
+      false
+    );
+  });
 
   function renderTrimCard() {
     const o = store.options;
@@ -839,60 +976,35 @@ export function createCaptureView(container, store, actions) {
     const endSec = parseTimestamp(o.trimEnd) ?? (dur || 60);
     const clipLen = Math.max(0, endSec - startSec);
 
-    trimCard.innerHTML = `
-      <div class="card-head">
-        <div style="display:flex;align-items:center;gap:10px">
-          <span class="card-title">CLIP / TIME-RANGE TRIM</span>
-          ${o.trimEnabled ? `<span class="tag-pill accent-amber" id="trimRangeBadge">${esc(o.trimStart || "00:00:00")} → ${esc(o.trimEnd || "END")}</span>` : ""}
-        </div>
-        <button type="button" class="switch-toggle ${o.trimEnabled ? "on" : ""}" id="togTrim" title="Enable Clip Range Trim"></button>
-      </div>
-      ${
-        o.trimEnabled
-          ? `
-        <div id="capClipSliderSlot"></div>
-        <div class="clip-inputs-row">
-          <div class="ctrl-cluster">
-            <span class="micro-label">START</span>
-            <input type="text" id="trimStartInput" class="studio-input clip-time-input" value="${esc(o.trimStart || "00:00:00")}" placeholder="00:00:00" />
-          </div>
-          <div class="ctrl-cluster">
-            <span class="micro-label">END</span>
-            <input type="text" id="trimEndInput" class="studio-input clip-time-input" value="${esc(o.trimEnd || (dur ? formatTimestamp(dur) : ""))}" placeholder="00:01:00" />
-          </div>
-          ${dur ? `<span class="tag-pill" id="trimLenBadge">LENGTH ${formatDuration(clipLen)}</span>` : ""}
-          <div class="ctrl-cluster" style="margin-left:auto">
-            <span class="micro-label" title="Re-encodes cut points for exact frame accuracy (slower)">FRAME-ACCURATE</span>
-            <button type="button" class="switch-toggle ${o.forceKeyframes ? "on" : ""}" id="togForceKf"></button>
-          </div>
-        </div>
-        ${
-          inspected?.chapters?.length
-            ? `
-            <div class="micro-label">SNAP TO CHAPTER</div>
-            <div class="chapter-chip-strip">
-              ${inspected.chapters
-                .map(
-                  (ch, i) => `<button type="button" class="chapter-chip" data-chidx="${i}">${esc(ch.title)} · ${formatDuration(ch.startTime)}</button>`
-                )
-                .join("")}
-            </div>
-          `
-            : ""
-        }
-      `
-          : ""
-      }
-    `;
-
-    trimCard.querySelector("#togTrim")?.addEventListener("click", () => {
-      store.updateOptions({ trimEnabled: !store.options.trimEnabled }, false);
-    });
-
+    togTrim.classList.toggle("on", Boolean(o.trimEnabled));
+    trimRangeBadge.hidden = !o.trimEnabled;
     if (o.trimEnabled) {
+      trimRangeBadge.textContent = `${o.trimStart || "00:00:00"} → ${o.trimEnd || "END"}`;
+    }
+    trimBody.hidden = !o.trimEnabled;
+    togForceKf.classList.toggle("on", Boolean(o.forceKeyframes));
+
+    if (!o.trimEnabled) {
+      lastTrimSliderKey = null;
+      return;
+    }
+
+    if (document.activeElement !== trimStartInput) {
+      trimStartInput.value = o.trimStart || "00:00:00";
+    }
+    if (document.activeElement !== trimEndInput) {
+      trimEndInput.value = o.trimEnd || (dur ? formatTimestamp(dur) : "");
+    }
+    trimLenBadge.hidden = !(dur > 0);
+    if (dur > 0) {
+      trimLenBadge.textContent = `LENGTH ${formatDuration(clipLen)}`;
+    }
+
+    const sliderKey = `${inspected?.url || ""}:${dur}:${startSec}:${endSec}:${inspected?.chapters?.length || 0}`;
+    if (sliderKey !== lastTrimSliderKey) {
+      lastTrimSliderKey = sliderKey;
       if (dur > 1) {
-        const slot = trimCard.querySelector("#capClipSliderSlot");
-        renderClipSlider(slot, {
+        renderClipSlider(clipSliderSlot, {
           duration: dur,
           startSec,
           endSec,
@@ -900,45 +1012,179 @@ export function createCaptureView(container, store, actions) {
           onChange: (ns, ne) => {
             const sStr = formatTimestamp(ns);
             const eStr = formatTimestamp(ne);
-            const sIn = trimCard.querySelector("#trimStartInput");
-            const eIn = trimCard.querySelector("#trimEndInput");
-            const rBadge = trimCard.querySelector("#trimRangeBadge");
-            const lBadge = trimCard.querySelector("#trimLenBadge");
-            if (sIn) sIn.value = sStr;
-            if (eIn) eIn.value = eStr;
-            if (rBadge) rBadge.textContent = `${sStr} → ${eStr}`;
-            if (lBadge) lBadge.textContent = `LENGTH ${formatDuration(Math.max(0, ne - ns))}`;
+            trimStartInput.value = sStr;
+            trimEndInput.value = eStr;
+            trimRangeBadge.textContent = `${sStr} → ${eStr}`;
+            trimLenBadge.textContent = `LENGTH ${formatDuration(Math.max(0, ne - ns))}`;
             store.options.trimStart = sStr;
             store.options.trimEnd = eStr;
+            lastTrimSliderKey = `${inspected?.url || ""}:${dur}:${ns}:${ne}:${inspected?.chapters?.length || 0}`;
             store.emit("trim-preview", store.options);
           },
         });
+      } else {
+        clipSliderSlot.innerHTML = "";
       }
 
-      trimCard.querySelector("#trimStartInput")?.addEventListener("change", (ev) => {
-        store.updateOptions({ trimStart: ev.target.value.trim() || "00:00:00" }, false);
-      });
-      trimCard.querySelector("#trimEndInput")?.addEventListener("change", (ev) => {
-        store.updateOptions({ trimEnd: ev.target.value.trim() || null }, false);
-      });
-      trimCard.querySelector("#togForceKf")?.addEventListener("click", () => {
-        store.updateOptions({ forceKeyframes: !store.options.forceKeyframes }, false);
-      });
-      trimCard.querySelectorAll("[data-chidx]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const ch = inspected?.chapters?.[Number(btn.dataset.chidx)];
-          if (!ch) return;
-          store.updateOptions(
-            {
-              trimStart: formatTimestamp(ch.startTime),
-              trimEnd: formatTimestamp(ch.endTime),
-            },
-            false
-          );
-        });
-      });
+      if (inspected?.chapters?.length) {
+        trimChaptersSlot.innerHTML = `
+          <div class="micro-label" style="margin-bottom:6px">SNAP TO CHAPTER</div>
+          <div class="chapter-chip-strip">
+            ${inspected.chapters
+              .map(
+                (ch, i) => `<button type="button" class="chapter-chip" data-chidx="${i}">${esc(ch.title)} · ${formatDuration(ch.startTime)}</button>`
+              )
+              .join("")}
+          </div>
+        `;
+      } else {
+        trimChaptersSlot.innerHTML = "";
+      }
     }
   }
+
+  // Mount Extras Card once so switches (#togSubAuto, #togThumb, #togMeta), #capChaptersSeg,
+  // SponsorBlock pills, and dropdowns update in place with zero innerHTML teardown
+  extrasCard.innerHTML = `
+    <div class="card-head">
+      <span class="card-title">EXTRAS · SUBTITLES · CHAPTERS · SPONSORBLOCK · AUTH</span>
+    </div>
+
+    <div class="extras-grid">
+      <div class="extra-box">
+        <div class="extra-row">
+          <span class="micro-label">SUBTITLES</span>
+          <select class="dock-select" id="extSubMode" style="width:132px">
+            <option value="off">Off</option>
+            <option value="embed">Embed in Video</option>
+            <option value="save_srt">Save .SRT</option>
+            <option value="save_vtt">Save .VTT</option>
+          </select>
+        </div>
+        <div class="extra-row">
+          <input type="text" class="studio-input" id="extSubLangs" style="height:26px;padding:0 8px;font-size:10.5px;border-radius:7px" placeholder="en,ja or all" />
+          <label style="display:flex;align-items:center;gap:6px;font-size:10px;color:var(--text-secondary);white-space:nowrap">
+            AUTO
+            <button type="button" class="switch-toggle" id="togSubAuto"></button>
+          </label>
+        </div>
+      </div>
+
+      <div class="extra-box">
+        <div class="extra-row">
+          <span class="micro-label">SPONSORBLOCK</span>
+          <select class="dock-select" id="extSbMode" style="width:140px">
+            <option value="off">Off</option>
+            <option value="mark">Mark Chapters</option>
+            <option value="remove">Cut Segments</option>
+          </select>
+        </div>
+        <div class="sb-pills">
+          ${SPONSORBLOCK_CATS.map((c) => `<button type="button" class="mini-pill" data-sbcat="${c.id}">${c.label}</button>`).join("")}
+        </div>
+      </div>
+
+      <div class="extra-box">
+        <div class="extra-row">
+          <span class="micro-label">CHAPTERS</span>
+          <div class="seg-group" id="capChaptersSeg">
+            <button type="button" class="seg-btn" data-chap="off">OFF</button>
+            <button type="button" class="seg-btn" data-chap="embed">EMBED</button>
+            <button type="button" class="seg-btn" data-chap="split">SPLIT</button>
+          </div>
+        </div>
+        <div class="extra-row">
+          <span style="font-size:10.5px;color:var(--text-secondary)">Embed Cover Art &amp; Tags</span>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span class="micro-label">ART</span>
+            <button type="button" class="switch-toggle" id="togThumb"></button>
+            <span class="micro-label">META</span>
+            <button type="button" class="switch-toggle" id="togMeta"></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="extra-box">
+        <div class="extra-row">
+          <span class="micro-label">BROWSER COOKIES</span>
+          <select class="dock-select" id="extCookiesSel" style="width:154px">
+            ${BROWSER_CHOICES.map((b) => `<option value="${b.id}">${b.label}</option>`).join("")}
+          </select>
+        </div>
+        <div class="extra-row">
+          <span id="extCookiesNote" style="font-size:10px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+            Needed only for age-gated, private, or members videos
+          </span>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const extSubMode = extrasCard.querySelector("#extSubMode");
+  const extSubLangs = extrasCard.querySelector("#extSubLangs");
+  const togSubAuto = extrasCard.querySelector("#togSubAuto");
+  const extSbMode = extrasCard.querySelector("#extSbMode");
+  const sbCatBtns = Array.from(extrasCard.querySelectorAll("[data-sbcat]"));
+  const chapBtns = Array.from(extrasCard.querySelectorAll("[data-chap]"));
+  const togThumb = extrasCard.querySelector("#togThumb");
+  const togMeta = extrasCard.querySelector("#togMeta");
+  const extCookiesSel = extrasCard.querySelector("#extCookiesSel");
+  const extCookiesNote = extrasCard.querySelector("#extCookiesNote");
+
+  extSubMode.addEventListener("change", (ev) => {
+    store.updateOptions({ subtitlesMode: ev.target.value });
+  });
+  extSubLangs.addEventListener("change", (ev) => {
+    store.updateOptions({ subtitlesLangs: ev.target.value.trim() || "en" });
+  });
+  togSubAuto.addEventListener("click", () => {
+    const next = !store.options.subtitlesAuto;
+    togSubAuto.classList.toggle("on", next);
+    store.updateOptions({ subtitlesAuto: next });
+  });
+  extSbMode.addEventListener("change", (ev) => {
+    store.updateOptions({ sponsorblockMode: ev.target.value });
+  });
+  sbCatBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const cur = new Set(store.options.sponsorblockCats || []);
+      if (cur.has(btn.dataset.sbcat)) cur.delete(btn.dataset.sbcat);
+      else cur.add(btn.dataset.sbcat);
+      btn.classList.toggle("active", cur.has(btn.dataset.sbcat));
+      store.updateOptions({ sponsorblockCats: Array.from(cur) });
+    });
+  });
+  chapBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      chapBtns.forEach((b) => b.classList.toggle("active", b === btn));
+      store.updateOptions({ chaptersMode: btn.dataset.chap });
+    });
+  });
+  togThumb.addEventListener("click", () => {
+    const next = !store.options.embedThumbnail;
+    togThumb.classList.toggle("on", next);
+    store.updateOptions({ embedThumbnail: next });
+  });
+  togMeta.addEventListener("click", () => {
+    const next = !store.options.embedMetadata;
+    togMeta.classList.toggle("on", next);
+    store.updateOptions({ embedMetadata: next });
+  });
+  extCookiesSel.addEventListener("change", async (ev) => {
+    const v = ev.target.value;
+    if (v === "off") {
+      store.updateOptions({ cookiesSource: { type: "off" } });
+    } else if (v.startsWith("browser:")) {
+      store.updateOptions({ cookiesSource: { type: "browser", value: v.slice(8) } });
+    } else if (v === "file") {
+      const picked = await actions.pickCookiesFile();
+      if (picked) {
+        store.updateOptions({ cookiesSource: { type: "file", value: picked } });
+      } else {
+        renderExtrasCard();
+      }
+    }
+  });
 
   function renderExtrasCard() {
     const o = store.options;
@@ -949,134 +1195,26 @@ export function createCaptureView(container, store, actions) {
         ? "file"
         : "off";
 
-    extrasCard.innerHTML = `
-      <div class="card-head">
-        <span class="card-title">EXTRAS · SUBTITLES · CHAPTERS · SPONSORBLOCK · AUTH</span>
-      </div>
+    if (extSubMode.value !== (o.subtitlesMode || "off")) extSubMode.value = o.subtitlesMode || "off";
+    if (document.activeElement !== extSubLangs) extSubLangs.value = o.subtitlesLangs || "en";
+    togSubAuto.classList.toggle("on", Boolean(o.subtitlesAuto));
+    if (extSbMode.value !== (o.sponsorblockMode || "off")) extSbMode.value = o.sponsorblockMode || "off";
 
-      <div class="extras-grid">
-        <div class="extra-box">
-          <div class="extra-row">
-            <span class="micro-label">SUBTITLES</span>
-            <select class="dock-select" id="extSubMode" style="width:132px">
-              <option value="off" ${o.subtitlesMode === "off" ? "selected" : ""}>Off</option>
-              <option value="embed" ${o.subtitlesMode === "embed" ? "selected" : ""}>Embed in Video</option>
-              <option value="save_srt" ${o.subtitlesMode === "save_srt" ? "selected" : ""}>Save .SRT</option>
-              <option value="save_vtt" ${o.subtitlesMode === "save_vtt" ? "selected" : ""}>Save .VTT</option>
-            </select>
-          </div>
-          <div class="extra-row">
-            <input type="text" class="studio-input" id="extSubLangs" style="padding:5px 8px;font-size:10.5px" placeholder="en,ja or all" value="${esc(o.subtitlesLangs || "en")}" />
-            <label style="display:flex;align-items:center;gap:6px;font-size:10px;color:var(--text-secondary);white-space:nowrap">
-              AUTO
-              <button type="button" class="switch-toggle ${o.subtitlesAuto ? "on" : ""}" id="togSubAuto"></button>
-            </label>
-          </div>
-        </div>
+    const activeCats = o.sponsorblockCats || [];
+    sbCatBtns.forEach((btn) => {
+      btn.classList.toggle("active", activeCats.includes(btn.dataset.sbcat));
+    });
+    chapBtns.forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.chap === (o.chaptersMode || "embed"));
+    });
 
-        <div class="extra-box">
-          <div class="extra-row">
-            <span class="micro-label">SPONSORBLOCK</span>
-            <select class="dock-select" id="extSbMode" style="width:140px">
-              <option value="off" ${o.sponsorblockMode === "off" ? "selected" : ""}>Off</option>
-              <option value="mark" ${o.sponsorblockMode === "mark" ? "selected" : ""}>Mark Chapters</option>
-              <option value="remove" ${o.sponsorblockMode === "remove" ? "selected" : ""}>Cut Segments</option>
-            </select>
-          </div>
-          <div class="sb-pills">
-            ${SPONSORBLOCK_CATS.map((c) => {
-              const on = (o.sponsorblockCats || []).includes(c.id);
-              return `<button type="button" class="mini-pill ${on ? "active" : ""}" data-sbcat="${c.id}">${c.label}</button>`;
-            }).join("")}
-          </div>
-        </div>
-
-        <div class="extra-box">
-          <div class="extra-row">
-            <span class="micro-label">CHAPTERS</span>
-            <div class="seg-group">
-              <button type="button" class="seg-btn ${o.chaptersMode === "off" ? "active" : ""}" data-chap="off">OFF</button>
-              <button type="button" class="seg-btn ${o.chaptersMode === "embed" ? "active" : ""}" data-chap="embed">EMBED</button>
-              <button type="button" class="seg-btn ${o.chaptersMode === "split" ? "active" : ""}" data-chap="split">SPLIT</button>
-            </div>
-          </div>
-          <div class="extra-row">
-            <span style="font-size:10.5px;color:var(--text-secondary)">Embed Cover Art &amp; Tags</span>
-            <div style="display:flex;align-items:center;gap:8px">
-              <span class="micro-label">ART</span>
-              <button type="button" class="switch-toggle ${o.embedThumbnail ? "on" : ""}" id="togThumb"></button>
-              <span class="micro-label">META</span>
-              <button type="button" class="switch-toggle ${o.embedMetadata ? "on" : ""}" id="togMeta"></button>
-            </div>
-          </div>
-        </div>
-
-        <div class="extra-box">
-          <div class="extra-row">
-            <span class="micro-label">BROWSER COOKIES</span>
-            <select class="dock-select" id="extCookiesSel" style="width:154px">
-              ${BROWSER_CHOICES.map(
-                (b) => `<option value="${b.id}" ${ckVal === b.id ? "selected" : ""}>${b.label}</option>`
-              ).join("")}
-            </select>
-          </div>
-          <div class="extra-row">
-            <span style="font-size:10px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-              ${
-                o.cookiesSource?.type === "file"
-                  ? esc(o.cookiesSource.value)
-                  : "Needed only for age-gated, private, or members videos"
-              }
-            </span>
-          </div>
-        </div>
-      </div>
-    `;
-
-    extrasCard.querySelector("#extSubMode")?.addEventListener("change", (ev) => {
-      store.updateOptions({ subtitlesMode: ev.target.value });
-    });
-    extrasCard.querySelector("#extSubLangs")?.addEventListener("change", (ev) => {
-      store.updateOptions({ subtitlesLangs: ev.target.value.trim() || "en" });
-    });
-    extrasCard.querySelector("#togSubAuto")?.addEventListener("click", () => {
-      store.updateOptions({ subtitlesAuto: !store.options.subtitlesAuto });
-    });
-    extrasCard.querySelector("#extSbMode")?.addEventListener("change", (ev) => {
-      store.updateOptions({ sponsorblockMode: ev.target.value });
-    });
-    extrasCard.querySelectorAll("[data-sbcat]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const cur = new Set(store.options.sponsorblockCats || []);
-        if (cur.has(btn.dataset.sbcat)) cur.delete(btn.dataset.sbcat);
-        else cur.add(btn.dataset.sbcat);
-        store.updateOptions({ sponsorblockCats: Array.from(cur) });
-      });
-    });
-    extrasCard.querySelectorAll("[data-chap]").forEach((btn) => {
-      btn.addEventListener("click", () => store.updateOptions({ chaptersMode: btn.dataset.chap }));
-    });
-    extrasCard.querySelector("#togThumb")?.addEventListener("click", () => {
-      store.updateOptions({ embedThumbnail: !store.options.embedThumbnail });
-    });
-    extrasCard.querySelector("#togMeta")?.addEventListener("click", () => {
-      store.updateOptions({ embedMetadata: !store.options.embedMetadata });
-    });
-    extrasCard.querySelector("#extCookiesSel")?.addEventListener("change", async (ev) => {
-      const v = ev.target.value;
-      if (v === "off") {
-        store.updateOptions({ cookiesSource: { type: "off" } });
-      } else if (v.startsWith("browser:")) {
-        store.updateOptions({ cookiesSource: { type: "browser", value: v.slice(8) } });
-      } else if (v === "file") {
-        const picked = await actions.pickCookiesFile();
-        if (picked) {
-          store.updateOptions({ cookiesSource: { type: "file", value: picked } });
-        } else {
-          renderExtrasCard();
-        }
-      }
-    });
+    togThumb.classList.toggle("on", Boolean(o.embedThumbnail));
+    togMeta.classList.toggle("on", Boolean(o.embedMetadata));
+    if (extCookiesSel.value !== ckVal) extCookiesSel.value = ckVal;
+    extCookiesNote.textContent =
+      o.cookiesSource?.type === "file"
+        ? o.cookiesSource.value
+        : "Needed only for age-gated, private, or members videos";
   }
 
   function renderAll() {

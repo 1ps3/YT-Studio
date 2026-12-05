@@ -2,10 +2,10 @@
 // Mirrors iD Interface's Full Console <-> Compact Floating Pod architecture
 
 import { store, formatSpeed, extractUrls } from "./store.js";
-import { applyThemeToDocument } from "./themes.js";
+import { applyThemeToDocument, detectPlatform } from "./themes.js";
 import { checkForGithubUpdate, triggerAppUpdate } from "./updater.js";
 import { initCustomSelects } from "./components/select.js";
-import { initStudioMicroInteractions } from "./components/micro-interactions.js";
+import { initStudioMicroInteractions, syncAllSlidingPills } from "./components/micro-interactions.js";
 import { createCaptureView } from "./views/capture.js";
 import { createOutputDock } from "./views/output-dock.js";
 import { createQueueView } from "./views/queue.js";
@@ -21,9 +21,10 @@ const COMPACT_RATIO = 520 / 368;
 const DEFAULT_COMPACT_W = 520;
 const FULL_SIZE = { width: 1260, height: 770, minWidth: 1180, minHeight: 720 };
 
-const isMacOS = /Mac|Macintosh|MacIntel/i.test(navigator.platform || navigator.userAgent || "");
-document.documentElement.dataset.platform = isMacOS ? "macos" : "windows";
-if (isMacOS) applyThemeToDocument("liquidglass");
+const platform = detectPlatform();
+const isMacOS = platform === "macos";
+document.documentElement.dataset.platform = platform;
+applyThemeToDocument(isMacOS ? "liquidglass" : "obsidian");
 
 let isFullMode = true;
 let isPinnedFull = false;
@@ -90,8 +91,10 @@ const actions = {
       const st = await invoke("save_engine_overrides", { overrides });
       store.setEngineStatus(st);
       toast("Saved binary directory");
+      return st;
     } catch (err) {
       toast(String(err), true);
+      throw err;
     }
   },
   async readClipboard() {
@@ -185,7 +188,7 @@ const actions = {
     invoke("resize_compact_window", { width }).catch(() => {});
   },
   async checkForUpdates(silent = false) {
-    const ver = store.appVersion || (await invoke("get_app_version").catch(() => "0.1.9"));
+    const ver = store.appVersion || (await invoke("get_app_version").catch(() => "0.1.11"));
     store.appVersion = ver;
     const res = await checkForGithubUpdate(ver, { isMac: isMacOS });
     store.updateInfo = res;
@@ -202,22 +205,29 @@ const actions = {
     return res;
   },
   async installAppUpdate() {
-    if (!store.updateInfo || store.updateInfo.status !== "available") return;
-    toast(`Downloading YT Studio v${store.updateInfo.latestVersion}...`);
+    if (!store.updateInfo || store.updateInfo.status !== "available") return "error";
+    const targetVer = store.updateInfo.latestVersion;
+    toast(`Downloading YT Studio v${targetVer}...`);
     updatePill.disabled = true;
-    updatePill.textContent = "UPDATING...";
+    updatePill.textContent = "UPDATING…";
+    const restorePill = () => {
+      updatePill.disabled = false;
+      updatePill.textContent = `UPDATE v${targetVer}`;
+    };
     const outcome = await triggerAppUpdate(store.updateInfo, invoke);
     if (outcome === "restarting") {
-      updatePill.textContent = "RESTARTING...";
-      toast(`Installing v${store.updateInfo.latestVersion} — restarting...`);
+      updatePill.textContent = "RESTARTING…";
+      toast(`Installing v${targetVer} — restarting...`);
+      // Safety fallback so topbar updatePill never gets stuck disabled
+      setTimeout(restorePill, 3500);
     } else {
-      updatePill.disabled = false;
-      updatePill.textContent = `UPDATE v${store.updateInfo.latestVersion}`;
+      restorePill();
       toast(
         outcome === "browser" ? "Opened GitHub release in browser" : "Update failed",
         outcome !== "browser"
       );
     }
+    return outcome;
   },
 };
 
@@ -231,13 +241,23 @@ const compactWidget = createCompactWidget(document.getElementById("compactView")
 const btnPinCompact = document.getElementById("btnPinCompact");
 
 // --- Navigation Tabs ---
+let currentVisibleTab = store.activeTab;
 function switchTab(tab) {
+  if (!tab || tab === currentVisibleTab) return;
+  currentVisibleTab = tab;
   document.querySelectorAll(".top-nav-tabs .nav-item").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === tab);
   });
+  let revealedPane = null;
   document.querySelectorAll(".workspace .view-pane").forEach((p) => {
-    p.classList.toggle("active", p.dataset.pane === tab);
+    const active = p.dataset.pane === tab;
+    p.classList.toggle("active", active);
+    if (active) revealedPane = p;
   });
+  // Snap sliding pills ONLY inside the newly revealed pane (never on document, which would cancel top-nav glide)
+  if (revealedPane) {
+    requestAnimationFrame(() => syncAllSlidingPills(true, revealedPane));
+  }
 }
 
 document.querySelectorAll(".top-nav-tabs .nav-item").forEach((btn) => {
@@ -409,18 +429,20 @@ function getClosePrefKey() {
 
 function showCloseModal() {
   if (closeModalEl) return;
+  const targetSurface = isMacOS ? "top menu bar" : "system tray";
+  const hideBtnLabel = isMacOS ? "HIDE TO MENU BAR" : "HIDE TO TRAY";
   const backdrop = document.createElement("div");
   backdrop.className = "close-modal-backdrop";
   backdrop.innerHTML = `
-    <div class="close-modal-card">
+    <div class="close-modal-card" role="dialog" aria-modal="true">
       <div class="close-modal-title">Close YT Studio?</div>
-      <div class="close-modal-desc">Keep active downloads running quietly in the system tray, or quit the application completely.</div>
+      <div class="close-modal-desc">Keep active downloads running quietly in the ${targetSurface}, or quit the application completely.</div>
       <label class="close-modal-remember">
         <input type="checkbox" id="chkRememberClose" checked />
         <span>Remember my choice (changeable in Settings)</span>
       </label>
       <div class="close-modal-actions">
-        <button type="button" class="action-btn primary" id="btnModalTray">HIDE TO TRAY</button>
+        <button type="button" class="action-btn primary" id="btnModalTray">${hideBtnLabel}</button>
         <button type="button" class="action-btn danger" id="btnModalQuit">QUIT APP</button>
       </div>
     </div>
@@ -556,15 +578,21 @@ window.addEventListener("resize", () => {
   else compactWidget.syncScale();
 });
 
+// --- Visibility & Backend Throttling Sync (Bug #10) ---
+document.addEventListener("visibilitychange", () => {
+  invoke("set_ui_surface_active", { active: !document.hidden }).catch(() => {});
+});
+invoke("set_ui_surface_active", { active: !document.hidden }).catch(() => {});
+
 // --- Backend Event Subscriptions ---
 listen("window-state-changed", (e) => {
   if (e?.payload) applyWindowFrameState(e.payload);
 });
 listen("queue-updated", (e) => {
-  if (e?.payload) store.setQueue(e.payload);
+  if (e?.payload) store.setQueue(e.payload, true);
 });
 listen("history-updated", (e) => {
-  if (e?.payload) store.setHistory(e.payload);
+  if (e?.payload) store.setHistory(e.payload, true);
 });
 listen("throughput-tick", (e) => {
   if (!e?.payload) return;
@@ -572,7 +600,7 @@ listen("throughput-tick", (e) => {
   compactWidget.updateThroughput(e.payload);
 });
 listen("engine-status-changed", (e) => {
-  if (e?.payload) store.setEngineStatus(e.payload);
+  if (e?.payload) store.setEngineStatus(e.payload, true);
 });
 listen("engine-install-progress", (e) => {
   if (!e?.payload) return;
@@ -599,7 +627,7 @@ store.hydrate().then(async () => {
   isPinnedCompact = Boolean(store.getUiPref("pinnedCompact", false));
   btnPin.classList.toggle("active", isPinnedFull);
   btnPinCompact.classList.toggle("active", isPinnedCompact);
-  store.appVersion = await invoke("get_app_version").catch(() => "0.1.10");
+  store.appVersion = await invoke("get_app_version").catch(() => "0.1.11");
   store.emit("update", store.updateInfo);
   syncMaximizeBtn();
   setTimeout(() => actions.checkForUpdates(true), 4000);

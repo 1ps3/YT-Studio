@@ -87,6 +87,14 @@ const MAC_ACCENT_PALETTE = {
 
 let currentMacAccentCode = null;
 let systemReduceTransparency = Boolean(reduceTransQuery && reduceTransQuery.matches);
+let glassSchemeOverride = "auto"; // "auto" | "dark" | "light"
+
+export function detectPlatform() {
+  const ua = (navigator.platform || navigator.userAgent || "").toLowerCase();
+  if (ua.includes("mac")) return "macos";
+  if (ua.includes("win")) return "windows";
+  return "linux";
+}
 
 function applyMacAccentVars() {
   const isLight = document.documentElement.dataset.glassScheme === "light";
@@ -125,13 +133,23 @@ export async function refreshSystemAccent() {
 }
 
 function syncGlassColorScheme() {
-  const isLight = Boolean(colorSchemeQuery && colorSchemeQuery.matches);
+  const isLight =
+    glassSchemeOverride === "light"
+      ? true
+      : glassSchemeOverride === "dark"
+        ? false
+        : Boolean(colorSchemeQuery && colorSchemeQuery.matches);
   document.documentElement.dataset.glassScheme = isLight ? "light" : "dark";
-  const theme = document.documentElement.dataset.theme;
+  const theme = document.documentElement.dataset.theme || "obsidian";
   document.documentElement.dataset.lightUi =
     theme === "daylight" || (theme === "liquidglass" && isLight) ? "true" : "false";
   applyMacAccentVars();
   syncGlassTintAttr();
+}
+
+export function setLiquidGlassScheme(scheme = "auto") {
+  glassSchemeOverride = scheme === "light" || scheme === "dark" ? scheme : "auto";
+  syncGlassColorScheme();
 }
 
 if (reduceTransQuery) {
@@ -141,13 +159,21 @@ if (reduceTransQuery) {
 
 if (colorSchemeQuery) {
   syncGlassColorScheme();
-  const onChange = () => syncGlassColorScheme();
+  const onChange = () => {
+    syncGlassColorScheme();
+    if (document.documentElement.dataset.theme === "liquidglass") {
+      window.dispatchEvent(new CustomEvent("system-color-scheme-changed"));
+    }
+  };
   if (colorSchemeQuery.addEventListener) colorSchemeQuery.addEventListener("change", onChange);
 }
 
 if (typeof window !== "undefined") {
   window.addEventListener("focus", () => {
-    if (document.documentElement.dataset.platform === "macos") {
+    if (
+      document.documentElement.dataset.platform === "macos" &&
+      document.documentElement.dataset.theme === "liquidglass"
+    ) {
       refreshSystemAccent();
     }
   });

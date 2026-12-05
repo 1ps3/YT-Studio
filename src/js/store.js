@@ -255,12 +255,26 @@ export function extractUrls(text) {
   return out;
 }
 
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function sanitizePatch(obj) {
+  if (!obj || typeof obj !== "object") return {};
+  const clean = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (!UNSAFE_KEYS.has(k)) clean[k] = v;
+  }
+  return clean;
+}
+
 class StudioStore {
   constructor() {
     this.options = { ...DEFAULT_OPTIONS };
     this.uiPrefs = {};
     this._hydrated = false;
     this._pendingUiPrefs = {};
+    this._seenEngineEvent = false;
+    this._seenQueueEvent = false;
+    this._seenHistoryEvent = false;
     this.engineOverrides = { customBinDir: null };
     this.engineStatus = null;
     this.engineInstallState = null; // { running, component, stage, percent, message }
@@ -308,6 +322,7 @@ class StudioStore {
   }
 
   saveUiPref(key, value) {
+    if (typeof key !== "string" || UNSAFE_KEYS.has(key)) return;
     this.uiPrefs = { ...this.uiPrefs, [key]: value };
     this.emit("prefs", this.uiPrefs);
     if (!this._hydrated) {
@@ -322,12 +337,13 @@ class StudioStore {
   }
 
   updateOptions(patch, persist = true) {
+    const safePatch = sanitizePatch(patch);
     const prevStyle = this.options.style;
-    const next = { ...this.options, ...patch };
+    const next = { ...this.options, ...safePatch };
 
     // Keep container consistent when switching between AudioOnly and Video styles
-    if (patch.style && patch.style !== prevStyle && !patch.container) {
-      if (patch.style === "audio_only") {
+    if (safePatch.style && safePatch.style !== prevStyle && !safePatch.container) {
+      if (safePatch.style === "audio_only") {
         if (!["mp3", "flac", "wav", "m4a", "opus"].includes(next.container)) {
           next.container = "mp3";
         }
@@ -347,7 +363,8 @@ class StudioStore {
     }
   }
 
-  setEngineStatus(status) {
+  setEngineStatus(status, fromLiveEvent = false) {
+    if (fromLiveEvent) this._seenEngineEvent = true;
     this.engineStatus = status;
     this.emit("engine", status);
   }
@@ -357,12 +374,14 @@ class StudioStore {
     this.emit("engine-install", st);
   }
 
-  setQueue(snapshot) {
+  setQueue(snapshot, fromLiveEvent = false) {
+    if (fromLiveEvent) this._seenQueueEvent = true;
     this.queue = snapshot || this.queue;
     this.emit("queue", this.queue);
   }
 
-  setHistory(items) {
+  setHistory(items, fromLiveEvent = false) {
+    if (fromLiveEvent) this._seenHistoryEvent = true;
     this.history = Array.isArray(items) ? items : [];
     this.emit("history", this.history);
   }
@@ -412,6 +431,7 @@ class StudioStore {
   }
 
   setActiveTab(tab) {
+    if (!tab || this.activeTab === tab) return;
     this.activeTab = tab;
     this.emit("tab", tab);
   }
@@ -425,7 +445,7 @@ class StudioStore {
     ]);
 
     if (cfg) {
-      const loaded = cfg.uiPrefs && typeof cfg.uiPrefs === "object" ? cfg.uiPrefs : {};
+      const loaded = cfg.uiPrefs && typeof cfg.uiPrefs === "object" ? sanitizePatch(cfg.uiPrefs) : {};
       const hasPending = Object.keys(this._pendingUiPrefs).length > 0;
       this.uiPrefs = { ...loaded, ...this._pendingUiPrefs };
       this._pendingUiPrefs = {};
@@ -435,15 +455,16 @@ class StudioStore {
       }
       this.engineOverrides = cfg.engineOverrides || { customBinDir: null };
       if (cfg.defaultOptions) {
-        this.options = { ...DEFAULT_OPTIONS, ...cfg.defaultOptions };
+        this.options = { ...DEFAULT_OPTIONS, ...sanitizePatch(cfg.defaultOptions) };
       }
       if (q) q.maxConcurrent = cfg.maxConcurrent || q.maxConcurrent || 2;
     } else {
       this._hydrated = true;
     }
-    if (eng) this.setEngineStatus(eng);
-    if (q) this.setQueue(q);
-    this.setHistory(hist);
+    // Never overwrite fresher live events that arrived while initial invoke() calls were in-flight
+    if (eng && !this._seenEngineEvent) this.setEngineStatus(eng);
+    if (q && !this._seenQueueEvent) this.setQueue(q);
+    if (!this._seenHistoryEvent) this.setHistory(hist);
     this.emit("hydrated", this);
     this.emit("options", this.options);
   }

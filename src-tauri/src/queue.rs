@@ -1,6 +1,7 @@
 use crate::apple_music::{is_apple_music_url, resolve_apple_music_download_target};
 use crate::engine::{resolve_all_paths, EngineOverrides};
 use crate::spotify::{is_spotify_url, resolve_spotify_download_target};
+use crate::window_frame::{APP_EXITING, UI_SURFACE_ACTIVE};
 use crate::ytdlp::{build_download_args, parse_progress_line, DownloadOptions, DownloadStyle, ParsedLine};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -19,9 +20,10 @@ const STOP_RUNNING: u8 = 0;
 const STOP_PAUSE: u8 = 1;
 const STOP_CANCEL: u8 = 2;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobStatus {
+    #[default]
     Queued,
     Fetching,
     Downloading,
@@ -70,8 +72,8 @@ pub struct DownloadJob {
     pub completed_at: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct HistoryEntry {
     pub id: String,
     pub url: String,
@@ -151,26 +153,11 @@ fn now_secs() -> u64 {
 }
 
 fn load_history(path: &Option<PathBuf>) -> Vec<HistoryEntry> {
-    let Some(p) = path else {
-        return Vec::new();
-    };
-    std::fs::read_to_string(p)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    crate::load_json_with_backup(path)
 }
 
 fn save_history(path: &Option<PathBuf>, items: &[HistoryEntry]) {
-    let Some(p) = path else { return };
-    if let Some(parent) = p.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(items) {
-        let tmp = p.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, p);
-        }
-    }
+    crate::save_json_atomic(path, items);
 }
 
 fn kill_process_tree(pid: u32) {
@@ -549,12 +536,22 @@ impl QueueManager {
         snap
     }
 
+    pub fn notify_shutdown(&self) {
+        self.notify.notify_waiters();
+    }
+
     pub fn spawn_background_loops(&self, app: AppHandle) {
         let mgr_dispatch = self.clone();
         let app_dispatch = app.clone();
         tauri::async_runtime::spawn(async move {
             loop {
+                if APP_EXITING.load(Ordering::Relaxed) {
+                    break;
+                }
                 mgr_dispatch.dispatch_pending(&app_dispatch).await;
+                if APP_EXITING.load(Ordering::Relaxed) {
+                    break;
+                }
                 mgr_dispatch.notify.notified().await;
             }
         });
@@ -565,6 +562,12 @@ impl QueueManager {
             let mut idle_ticks = 0u32;
             loop {
                 interval.tick().await;
+                if APP_EXITING.load(Ordering::Relaxed) {
+                    break;
+                }
+                if !UI_SURFACE_ACTIVE.load(Ordering::Relaxed) {
+                    continue;
+                }
                 let tick = {
                     let guard = mgr_tick.inner.lock().await;
                     let mut speed = 0.0f64;

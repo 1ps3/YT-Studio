@@ -58,10 +58,16 @@
   </div>
 
   <script type="module">
-    import { applyThemeToDocument } from "./js/themes.js";
+    import { applyThemeToDocument, detectPlatform } from "./js/themes.js";
+    import { initStudioMicroInteractions } from "./js/components/micro-interactions.js";
 
-    const { invoke } = window.__TAURI__.core;
-    const { listen } = window.__TAURI__.event;
+    const platform = detectPlatform();
+    document.documentElement.dataset.platform = platform;
+    applyThemeToDocument(platform === "macos" ? "liquidglass" : "obsidian");
+    initStudioMicroInteractions();
+
+    const invoke = window.__TAURI__?.core?.invoke;
+    const listen = window.__TAURI__?.event?.listen;
 
     const dotEl = document.getElementById("trayDot");
     const countEl = document.getElementById("trayCountPill");
@@ -70,7 +76,7 @@
 
     function applyState(st) {
       if (!st) return;
-      if (typeof st.theme === "string") {
+      if (typeof st.theme === "string" && st.theme) {
         applyThemeToDocument(st.theme);
       }
       dotEl.classList.toggle("connected", Boolean(st.engineReady));
@@ -94,25 +100,23 @@
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         const action = btn.dataset.action;
-        if (action) invoke("tray_menu_action", { action }).catch(() => {});
+        if (action && invoke) invoke("tray_menu_action", { action }).catch(() => {});
       });
     });
 
     window.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && invoke) {
         e.preventDefault();
         invoke("hide_tray_menu").catch(() => {});
       }
     });
 
-    listen("tray-menu-state", (e) => applyState(e.payload));
-    listen("theme-changed", (e) => {
-      if (typeof e.payload === "string") applyThemeToDocument(e.payload);
+    listen?.("tray-menu-state", (e) => applyState(e.payload));
+    listen?.("theme-changed", (e) => {
+      if (typeof e.payload === "string" && e.payload) applyThemeToDocument(e.payload);
     });
 
-    invoke("get_tray_menu_state").then(applyState).catch(() => {
-      applyThemeToDocument("obsidian");
-    });
+    invoke?.("get_tray_menu_state").then(applyState).catch(() => {});
   </script>
 </body>
 </html>

@@ -11,7 +11,8 @@ use engine::{
     EngineStatus,
 };
 use queue::{EnqueueRequest, HistoryEntry, QueueManager, QueueSnapshot};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -24,9 +25,9 @@ use window_frame::{
     apply_window_bounds, apply_window_mode_resize, emit_window_state_if_changed,
     ensure_tray_menu_window, hide_main_window_to_tray, now_epoch_ms, position_and_show_tray_menu,
     query_window_state, set_window_rect_atomic, show_main_window, snapshot_window_bounds,
-    validate_window_position, SavedWindowLayout, WindowFrameState, COMPACT_ASPECT,
+    validate_window_position, SavedWindowLayout, WindowFrameState, APP_EXITING, COMPACT_ASPECT,
     COMPACT_DEFAULT_W, COMPACT_MAX_W, COMPACT_MIN_W, CURRENT_WINDOW_IS_FULL, FULL_MIN_H,
-    FULL_MIN_W, LAST_TRAY_BLUR_MS, WINDOW_LAYOUT_READY,
+    FULL_MIN_W, LAST_TRAY_BLUR_MS, UI_SURFACE_ACTIVE, WINDOW_LAYOUT_READY,
 };
 use ytdlp::{inspect_url, CookiesSource, DownloadOptions, InspectedMedia};
 
@@ -76,33 +77,70 @@ struct AppState {
 }
 
 static LAYOUT_SAVE_GEN: AtomicU64 = AtomicU64::new(0);
+static CONFIG_SAVE_GEN: AtomicU64 = AtomicU64::new(0);
 
 fn cancel_pending_layout_save() {
     LAYOUT_SAVE_GEN.fetch_add(1, Ordering::Relaxed);
 }
 
-fn load_config(path: &Option<PathBuf>) -> PersistedConfig {
+pub(crate) fn load_json_with_backup<T: DeserializeOwned + Default>(path: &Option<PathBuf>) -> T {
     let Some(p) = path else {
-        return PersistedConfig::default();
+        return T::default();
     };
-    std::fs::read_to_string(p)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    if let Ok(raw) = std::fs::read_to_string(p) {
+        if let Ok(parsed) = serde_json::from_str::<T>(&raw) {
+            return parsed;
+        }
+    }
+    let bak = p.with_extension("json.bak");
+    if let Ok(raw) = std::fs::read_to_string(&bak) {
+        if let Ok(parsed) = serde_json::from_str::<T>(&raw) {
+            return parsed;
+        }
+    }
+    T::default()
 }
 
-fn save_config_disk(path: &Option<PathBuf>, cfg: &PersistedConfig) {
+pub(crate) fn save_json_atomic<T: Serialize + ?Sized>(path: &Option<PathBuf>, data: &T) {
     let Some(p) = path else { return };
     if let Some(parent) = p.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Ok(json) = serde_json::to_string_pretty(cfg) {
-        // Crash-safe atomic write (.tmp -> rename) per desktop-kit checklist
-        let tmp = p.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, p);
-        }
+    let Ok(json) = serde_json::to_string_pretty(data) else {
+        return;
+    };
+    // Power-loss-safe atomic write: .tmp -> sync_all() -> .bak backup -> retry rename
+    let tmp = p.with_extension("json.tmp");
+    let bak = p.with_extension("json.bak");
+    let wrote = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(json.as_bytes())?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if wrote.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
     }
+    if p.exists() {
+        let _ = std::fs::copy(p, &bak);
+    }
+    for attempt in 0..5u64 {
+        if std::fs::rename(&tmp, p).is_ok() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15 * (attempt + 1)));
+    }
+    let _ = std::fs::remove_file(&tmp);
+}
+
+fn load_config(path: &Option<PathBuf>) -> PersistedConfig {
+    load_json_with_backup(path)
+}
+
+fn save_config_disk(path: &Option<PathBuf>, cfg: &PersistedConfig) {
+    CONFIG_SAVE_GEN.fetch_add(1, Ordering::Relaxed);
+    save_json_atomic(path, cfg);
 }
 
 fn schedule_window_layout_save(window: tauri::WebviewWindow) {
@@ -205,11 +243,7 @@ fn open_path_in_os(path: &str, reveal: bool) -> Result<(), String> {
                 .spawn()
                 .map_err(|e| format!("Failed opening Explorer: {e}"))?;
         } else {
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", trimmed])
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-                .map_err(|e| format!("Failed opening file: {e}"))?;
+            updater::win32_shell_open(trimmed)?;
         }
     }
 
@@ -742,6 +776,7 @@ async fn set_always_on_top(on_top: bool, window: tauri::WebviewWindow) -> Result
 
 #[tauri::command]
 async fn minimize_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    UI_SURFACE_ACTIVE.store(false, Ordering::Relaxed);
     window
         .minimize()
         .map_err(|e| format!("Minimize failed: {e}"))
@@ -781,19 +816,27 @@ async fn hide_to_tray(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_ui_surface_active(active: bool) {
+    UI_SURFACE_ACTIVE.store(active, Ordering::Relaxed);
+}
+
+#[tauri::command]
 fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
-/// Flush window bounds off-lock, pause/terminate all active download child processes,
-/// persist `config.json` atomically, and exit cleanly via `app.exit(0)` so the hidden
-/// `tray-menu` window can never keep the process alive headless.
+/// Flush window bounds off-lock, signal background loops, pause/terminate all active download
+/// child processes, persist `config.json` atomically, and exit cleanly via `app.exit(0)` so the
+/// hidden `tray-menu` window can never keep the process alive headless.
 async fn finish_quit(app: AppHandle) {
+    APP_EXITING.store(true, Ordering::Relaxed);
+    UI_SURFACE_ACTIVE.store(false, Ordering::Relaxed);
     cancel_pending_layout_save();
     let snap = app
         .get_webview_window("main")
         .and_then(|win| snapshot_window_bounds(&win));
     let state = app.state::<AppState>();
+    state.queue.notify_shutdown();
     let _ = state.queue.pause_all(&app).await;
     {
         let mut cfg = state.config.lock().await;
@@ -822,11 +865,14 @@ async fn install_app_update(
         fallback_url,
         app,
         move || async move {
+            APP_EXITING.store(true, Ordering::Relaxed);
+            UI_SURFACE_ACTIVE.store(false, Ordering::Relaxed);
             cancel_pending_layout_save();
             let snap = app_for_exit
                 .get_webview_window("main")
                 .and_then(|win| snapshot_window_bounds(&win));
             let state = app_for_exit.state::<AppState>();
+            state.queue.notify_shutdown();
             let _ = state.queue.pause_all(&app_for_exit).await;
             let mut cfg = state.config.lock().await;
             if let Some(ref s) = snap {
@@ -1000,6 +1046,7 @@ pub fn run() {
             tray_menu_action,
             get_system_appearance,
             get_system_accent,
+            set_ui_surface_active,
             get_app_version,
             install_app_update,
             updater::open_external_url,
@@ -1201,6 +1248,9 @@ pub fn run() {
             match event {
                 tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
                     if let Some(wv) = window.app_handle().get_webview_window("main") {
+                        let visible_and_active = wv.is_visible().unwrap_or(true)
+                            && !wv.is_minimized().unwrap_or(false);
+                        UI_SURFACE_ACTIVE.store(visible_and_active, Ordering::Relaxed);
                         let _ = emit_window_state_if_changed(&wv, false);
                         schedule_window_layout_save(wv);
                     }
@@ -1273,10 +1323,17 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building YT Studio")
         .run(|app_handle, event| {
-            #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = event {
-                show_main_window(app_handle);
+            match event {
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Reopen { .. } => {
+                    show_main_window(app_handle);
+                }
+                tauri::RunEvent::Exit => {
+                    APP_EXITING.store(true, Ordering::Relaxed);
+                    UI_SURFACE_ACTIVE.store(false, Ordering::Relaxed);
+                    app_handle.state::<AppState>().queue.notify_shutdown();
+                }
+                _ => {}
             }
-            let _ = (app_handle, event);
         });
 }

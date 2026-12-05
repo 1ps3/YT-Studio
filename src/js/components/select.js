@@ -3,8 +3,13 @@
 
 let activeMenu = null;
 let activeAnchor = null;
+let anchorDisconnectObserver = null;
 
 export function closeCustomMenu() {
+  if (anchorDisconnectObserver) {
+    anchorDisconnectObserver.disconnect();
+    anchorDisconnectObserver = null;
+  }
   if (activeMenu) {
     activeMenu.remove();
     activeMenu = null;
@@ -19,7 +24,7 @@ function positionAndShowMenu(menu, anchorEl) {
   document.body.appendChild(menu);
 
   const rect = anchorEl.getBoundingClientRect();
-  const minW = Math.max(rect.width, 140);
+  const minW = Math.max(rect.width, 132);
   menu.style.minWidth = `${Math.round(minW)}px`;
 
   const menuRect = menu.getBoundingClientRect();
@@ -42,9 +47,18 @@ function positionAndShowMenu(menu, anchorEl) {
     menu.style.maxHeight = `${Math.max(100, Math.floor(spaceBelow))}px`;
   }
 
+  // Re-measure width after maxHeight clamping in case a vertical scrollbar appeared
+  if (menu.scrollHeight > menu.clientHeight) {
+    const sbW = Math.max(0, menu.offsetWidth - menu.clientWidth);
+    if (sbW > 0) {
+      menu.style.minWidth = `${Math.round(Math.max(minW, menuRect.width + sbW))}px`;
+    }
+  }
+  const finalRect = menu.getBoundingClientRect();
+
   let left = rect.left;
-  if (left + menuRect.width > vw - 10) {
-    left = Math.max(10, rect.right - menuRect.width);
+  if (left + finalRect.width > vw - 10) {
+    left = Math.max(10, rect.right - finalRect.width);
   }
 
   menu.style.left = `${Math.round(left)}px`;
@@ -55,14 +69,29 @@ function positionAndShowMenu(menu, anchorEl) {
   activeAnchor = anchorEl;
   anchorEl.classList.add("select-open");
 
+  if (typeof MutationObserver !== "undefined") {
+    anchorDisconnectObserver = new MutationObserver(() => {
+      if (activeAnchor && !activeAnchor.isConnected) {
+        closeCustomMenu();
+      }
+    });
+    anchorDisconnectObserver.observe(document.body, { childList: true, subtree: true });
+  }
+
   const selItem = menu.querySelector(".custom-select-opt.selected");
   if (selItem) selItem.scrollIntoView({ block: "nearest" });
 
-  requestAnimationFrame(() => menu.classList.add("visible"));
+  requestAnimationFrame(() => {
+    if (!activeAnchor || !activeAnchor.isConnected) {
+      closeCustomMenu();
+      return;
+    }
+    menu.classList.add("visible");
+  });
 }
 
 export function openCustomMenu(anchorEl, options, selectedValue, onSelect) {
-  if (!anchorEl || anchorEl.disabled) return;
+  if (!anchorEl || anchorEl.disabled || !anchorEl.isConnected) return;
   if (activeAnchor === anchorEl && activeMenu) {
     closeCustomMenu();
     return;
@@ -93,7 +122,10 @@ export function openCustomMenu(anchorEl, options, selectedValue, onSelect) {
     });
     item.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (o.disabled) return;
+      if (o.disabled || !anchorEl.isConnected) {
+        closeCustomMenu();
+        return;
+      }
       closeCustomMenu();
       onSelect(o.value);
     });
@@ -104,7 +136,7 @@ export function openCustomMenu(anchorEl, options, selectedValue, onSelect) {
 }
 
 function openMenuFor(selectEl) {
-  if (selectEl.disabled) return;
+  if (selectEl.disabled || !selectEl.isConnected) return;
   if (activeAnchor === selectEl && activeMenu) {
     closeCustomMenu();
     return;
@@ -130,7 +162,10 @@ function openMenuFor(selectEl) {
     });
     item.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (opt.disabled) return;
+      if (opt.disabled || !selectEl.isConnected) {
+        closeCustomMenu();
+        return;
+      }
       const changed = selectEl.value !== opt.value;
       selectEl.value = opt.value;
       closeCustomMenu();

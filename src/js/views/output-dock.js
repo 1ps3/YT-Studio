@@ -112,6 +112,8 @@ export function createOutputDock(container, store, actions) {
     }
   });
 
+  let renderedFieldMode = null;
+
   function syncDock() {
     const o = store.options;
     const isAudio = o.style === "audio_only";
@@ -138,68 +140,83 @@ export function createOutputDock(container, store, actions) {
 
     modeTag.textContent = o.codecProfile === "custom_stream" ? "EXACT" : "PRESET";
 
-    if (isAudio) {
-      const lossless = o.container === "flac" || o.container === "wav";
-      qualField.innerHTML = `
-        <span class="micro-label">AUDIO QUALITY</span>
-        <select class="dock-select" id="dockBitrateSel" ${lossless ? "disabled" : ""}>
-          ${
-            lossless
-              ? `<option value="0" selected>Lossless Source</option>`
-              : `
-                <option value="320K" ${o.audioBitrate === "320K" ? "selected" : ""}>320 kbps · Studio</option>
-                <option value="256K" ${o.audioBitrate === "256K" ? "selected" : ""}>256 kbps · High</option>
-                <option value="192K" ${o.audioBitrate === "192K" ? "selected" : ""}>192 kbps · Balanced</option>
-                <option value="128K" ${o.audioBitrate === "128K" ? "selected" : ""}>128 kbps · Compact</option>
-                <option value="0" ${o.audioBitrate === "0" ? "selected" : ""}>Best VBR</option>
-              `
-          }
-        </select>
-      `;
-      formatField.innerHTML = `
-        <span class="micro-label">AUDIO FORMAT</span>
-        <select class="dock-select" id="dockFmtSel">
-          <option value="mp3" ${o.container === "mp3" ? "selected" : ""}>MP3 (Universal)</option>
-          <option value="flac" ${o.container === "flac" ? "selected" : ""}>FLAC (Lossless)</option>
-          <option value="wav" ${o.container === "wav" ? "selected" : ""}>WAV (Uncompressed)</option>
-          <option value="m4a" ${o.container === "m4a" ? "selected" : ""}>M4A (AAC)</option>
-          <option value="opus" ${o.container === "opus" ? "selected" : ""}>Opus (Transparent)</option>
-        </select>
-      `;
-      qualField.querySelector("#dockBitrateSel")?.addEventListener("change", (ev) => {
-        store.updateOptions({ audioBitrate: ev.target.value });
-      });
-    } else {
-      qualField.innerHTML = `
-        <span class="micro-label">MAX RESOLUTION</span>
-        <select class="dock-select" id="dockQualSel">
-          <option value="best" ${o.qualityPreset === "best" ? "selected" : ""}>Best Available</option>
-          <option value="2160" ${o.qualityPreset === "2160" ? "selected" : ""}>4K · 2160p</option>
-          <option value="1440" ${o.qualityPreset === "1440" ? "selected" : ""}>2K · 1440p</option>
-          <option value="1080" ${o.qualityPreset === "1080" ? "selected" : ""}>Full HD · 1080p</option>
-          <option value="720" ${o.qualityPreset === "720" ? "selected" : ""}>HD · 720p</option>
-          <option value="480" ${o.qualityPreset === "480" ? "selected" : ""}>SD · 480p</option>
-          <option value="360" ${o.qualityPreset === "360" ? "selected" : ""}>360p Compact</option>
-        </select>
-      `;
-      formatField.innerHTML = `
-        <span class="micro-label">CONTAINER</span>
-        <select class="dock-select" id="dockFmtSel">
-          <option value="mp4" ${o.container === "mp4" ? "selected" : ""}>MP4 Container</option>
-          <option value="mkv" ${o.container === "mkv" ? "selected" : ""}>MKV Container</option>
-          <option value="webm" ${o.container === "webm" ? "selected" : ""}>WebM Container</option>
-        </select>
-      `;
-      qualField.querySelector("#dockQualSel")?.addEventListener("change", (ev) => {
-        const patch = { qualityPreset: ev.target.value };
-        if (store.options.codecProfile === "custom_stream") patch.codecProfile = "universal_h264";
-        store.updateOptions(patch);
+    const lossless = isAudio && (o.container === "flac" || o.container === "wav");
+    const nextMode = isAudio ? (lossless ? "audio_lossless" : "audio_lossy") : "video";
+
+    if (nextMode !== renderedFieldMode) {
+      renderedFieldMode = nextMode;
+      if (isAudio) {
+        qualField.innerHTML = `
+          <span class="micro-label">AUDIO QUALITY</span>
+          <select class="dock-select" id="dockBitrateSel" ${lossless ? "disabled" : ""}>
+            ${
+              lossless
+                ? `<option value="0">Lossless Source</option>`
+                : `
+                  <option value="320K">320 kbps · Studio</option>
+                  <option value="256K">256 kbps · High</option>
+                  <option value="192K">192 kbps · Balanced</option>
+                  <option value="128K">128 kbps · Compact</option>
+                  <option value="0">Best VBR</option>
+                `
+            }
+          </select>
+        `;
+        formatField.innerHTML = `
+          <span class="micro-label">AUDIO FORMAT</span>
+          <select class="dock-select" id="dockFmtSel">
+            <option value="mp3">MP3 (Universal)</option>
+            <option value="flac">FLAC (Lossless)</option>
+            <option value="wav">WAV (Uncompressed)</option>
+            <option value="m4a">M4A (AAC)</option>
+            <option value="opus">Opus (Transparent)</option>
+          </select>
+        `;
+        qualField.querySelector("#dockBitrateSel")?.addEventListener("change", (ev) => {
+          store.updateOptions({ audioBitrate: ev.target.value });
+        });
+      } else {
+        qualField.innerHTML = `
+          <span class="micro-label">MAX RESOLUTION</span>
+          <select class="dock-select" id="dockQualSel">
+            <option value="best">Best Available</option>
+            <option value="2160">4K · 2160p</option>
+            <option value="1440">2K · 1440p</option>
+            <option value="1080">Full HD · 1080p</option>
+            <option value="720">HD · 720p</option>
+            <option value="480">SD · 480p</option>
+            <option value="360">360p Compact</option>
+          </select>
+        `;
+        formatField.innerHTML = `
+          <span class="micro-label">CONTAINER</span>
+          <select class="dock-select" id="dockFmtSel">
+            <option value="mp4">MP4 Container</option>
+            <option value="mkv">MKV Container</option>
+            <option value="webm">WebM Container</option>
+          </select>
+        `;
+        qualField.querySelector("#dockQualSel")?.addEventListener("change", (ev) => {
+          const patch = { qualityPreset: ev.target.value };
+          if (store.options.codecProfile === "custom_stream") patch.codecProfile = "universal_h264";
+          store.updateOptions(patch);
+        });
+      }
+      formatField.querySelector("#dockFmtSel")?.addEventListener("change", (ev) => {
+        store.updateOptions({ container: ev.target.value });
       });
     }
 
-    formatField.querySelector("#dockFmtSel")?.addEventListener("change", (ev) => {
-      store.updateOptions({ container: ev.target.value });
-    });
+    // Sync select values in place without detaching open dropdown anchors
+    if (isAudio) {
+      const brSel = qualField.querySelector("#dockBitrateSel");
+      if (brSel) brSel.value = lossless ? "0" : o.audioBitrate || "320K";
+    } else {
+      const qSel = qualField.querySelector("#dockQualSel");
+      if (qSel) qSel.value = o.qualityPreset || "1080";
+    }
+    const fmtSel = formatField.querySelector("#dockFmtSel");
+    if (fmtSel) fmtSel.value = o.container || (isAudio ? "mp3" : "mp4");
 
     btnPickDir.textContent = shortFolder(o.outputDir);
     btnPickDir.title = o.outputDir || "Choose download folder";
